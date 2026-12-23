@@ -37,7 +37,7 @@ test('coal mined this turn cannot pay this turn', () => {
   const s = blank(); E.addBuildings(s, { type: 'coal', level: 3 }, 1); E.addBuildings(s, { type: 'steel', level: 1 }, 1); s.res.iron = 4;
   assert.equal(E.forecast(s).blocks[0].step, 'produce');
   assert.throws(() => E.endTurn(s));
-  s.plan.buy.coal = 1; s.plan.bonus = 'coal';
+  s.plan.earlyCoal = 1; s.plan.bonus = 'coal';
   assert.equal(E.forecast(s).blocks.length, 0);
 });
 
@@ -106,13 +106,53 @@ test('shares: price climbs per share, dividends paid', () => {
   s.plan.trades.AC = -2; assert.equal(E.forecast(s).tradeNet, 40);
 });
 
-test('upgrades use this turn\'s output, before sales', () => {
-  let s = blank(); s.cash = 5; s.res.steel = 1; s.sell.steel = 'all';
-  E.addBuildings(s, { type: 'iron', level: 1 }, 2); s.plan.builds.push({ kind: 'upgrade', type: 'iron', level: 1 });
-  assert.equal(E.forecast(s).blocks[0].step, 'build');
-  s.cash = 6; assert.equal(E.forecast(s).sold.steel, 0);
+test('sales pay for buildings, and All keeps the materials they need', () => {
+  let s = blank(); s.cash = 0; s.res.steel = 3; s.sell.steel = 'all'; s.groups = [];
+  E.addBuildings(s, { type: 'iron', level: 1 }, 2); s.groups[0].run = 0; s.plan.builds.push({ kind: 'upgrade', type: 'iron', level: 1 });
+  const f = E.forecast(s);
+  assert.equal(f.kept.steel, 1); assert.equal(f.sold.steel, 2); assert.equal(f.cashToSpend, 8); assert.equal(f.cash, 4); assert.equal(f.auto.steel, 0);
   s = E.endTurn(s);
-  assert.deepEqual(s.groups.map(g => [g.level, g.count, g.run]), [[1, 1, 1], [2, 1, 1]]); assert.equal(s.cash, 0);
+  assert.deepEqual(s.groups.map(g => [g.level, g.count]), [[1, 1], [2, 1]]); assert.equal(s.cash, 4); assert.equal(s.res.steel, 0);
+});
+
+test('missing materials are bought at market price + $1k', () => {
+  const s = blank(); s.res.wood = 1; s.plan.builds.push({ kind: 'build', type: 'steel' }, { kind: 'build', type: 'iron' });
+  const f = E.forecast(s);
+  assert.equal(f.auto.wood, 3); assert.equal(f.autoCost, 12); assert.equal(f.cash, 100 - 10 - 12); assert.equal(f.res.wood, 0);
+  s.plan.extra.wood = 1; assert.equal(E.forecast(s).auto.wood, 2); assert.equal(E.forecast(s).cash, 78);
+});
+
+test('cities cap selling and buying', () => {
+  const s = blank(); s.res.steel = 25; s.res.wood = 5; s.sell.wood = 'all';
+  assert.equal(E.forecast(s).sold.steel, 25);
+  s.cities = { major: 2, minor: 1 };
+  let f = E.forecast(s); assert.equal(f.sold.steel, 20); assert.equal(f.sold.wood, 3); assert.equal(f.res.steel, 5);
+  s.character = 'weyerhaeuser'; assert.equal(E.forecast(s).sold.wood, 5);
+  s.plan.earlyCoal = 2; s.plan.extra.coal = 2;
+  assert.match(E.forecast(s).blocks[0].text, /buy 4 coal, but your cities sell 3/);
+});
+
+test('rolls outside a city: pay every try, plus the building if it succeeds', () => {
+  const s = blank(); const b = { kind: 'build', type: 'lumber', outside: true, tries: 2 }; s.plan.builds.push(b);
+  assert.equal(E.forecast(s).cash, 95); assert.equal(E.rollNeeded(s, 'lumber'), 3); assert.equal(E.rollNeeded(s, 'field'), 2);
+  b.gaveUp = true; assert.equal(E.forecast(s).cash, 98); assert.equal(E.endTurn(s).groups.length, 0);
+  E.playEvent(s, 'pureFood'); assert.equal(E.rollNeeded(s, 'lumber'), 1); assert.equal(E.rollCost(s, 'lumber'), 2);
+});
+
+test('comparison uses a regular turn, not stock on hand', () => {
+  const s = E.newGame('carnegie', false); s.cash = 100; s.res.steel = 50;
+  let c = E.compare(s, E.forecast(s));
+  assert.equal(c.now.profit, 24 - 4 - 8); assert.equal(c.gain, 0); assert.equal(c.turns, null);
+  s.plan.builds.push({ kind: 'build', type: 'coal' });
+  c = E.compare(s, E.forecast(s));
+  assert.equal(c.after.profit, 24 - 6); assert.equal(c.gain, 6); assert.equal(c.cost, 2 + 3); assert.equal(c.turns, 1);
+});
+
+test('comparison: idle factories cost nothing, city limits leave goods unsold', () => {
+  const s = blank(); E.addBuildings(s, { type: 'steel', level: 1 }, 1);
+  assert.equal(E.normalTurn(s).profit, 0);
+  E.addBuildings(s, { type: 'lumber', level: 3 }, 1); s.cities = { major: 0, minor: 1 };
+  const n = E.normalTurn(s); assert.equal(n.unsold.wood, 2); assert.equal(n.profit, 8);
 });
 
 test('tracks: planned builds respect the cap', () => {
@@ -123,11 +163,11 @@ test('tracks: planned builds respect the cap', () => {
 
 test('a game saved by version 1 carries over', () => {
   const s = E.newGame('none', false); s.v = 1; delete s.tracks; s.lines = [{ tracks: 4, use: true }, { tracks: 2, use: false }];
-  s.settings = {}; s.prices = { wood: 1, coal: 1, steel: 2, oil: 7 };
+  s.settings = {}; delete s.cities; s.plan = { bonus: null, buy: { wood: 0, coal: 2, steel: 1, oil: 0 }, builds: [], rolls: {}, trades: { AC: 0, DC: 0, Ford: 0 }, shipments: 0, powerSales: 0 }; s.prices = { wood: 1, coal: 1, steel: 2, oil: 7 };
   s.events = [{ id: 'generalRail', rounds: 1 }, { id: 'marketCrash', rounds: 2 }, { id: 'strike', pick: 'rail', rounds: 1 }, { id: 'national', rounds: 2 }];
   E.normalize(E.migrate(s));
   assert.equal(s.tracks, 6); assert.deepEqual(s.events.map(e => e.id), ['national']); assert.deepEqual(s.prices, { wood: 3, coal: 3, steel: 4, oil: 7 });
-  E.forecast(s);
+  assert.equal(s.v, 3); assert.equal(s.plan.earlyCoal, 2); assert.equal(s.plan.extra.steel, 1); assert.equal(E.forecast(s).coalCost, 8);
 });
 
 test('Kern fine counts mines, fields and factories outside Canada', () => {

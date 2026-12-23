@@ -27,7 +27,7 @@
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY));
-      if (d && d.S && d.S.v <= 2) {
+      if (d && d.S && d.S.v <= 3) {
         S = E.normalize(E.migrate(d.S));
         undo = (d.undo || []).map(E.migrate);
         lastTurn = d.lastTurn ? E.migrate(d.lastTurn) : null;
@@ -80,23 +80,22 @@
     const income = [];
     if (f.dividends) income.push(row('Dividends', '', `<span class="amt gain">${signed(f.dividends)}</span>`));
     if (f.payout) income.push(row('Bank payout', `${usd(f.deposits)} deposited last turn`, `<span class="amt gain">${signed(f.payout)}</span>`));
-    const bought = E.SELLABLE.filter(r => p.buy[r]).map(r => `${p.buy[r]} ${low(r)}`).join(', ');
     const start = `<div class="card">${income.join('')}
       <div class="row"><div><strong>Free resource</strong></div><div class="pair" role="group" aria-label="Free resource">${['wood', 'coal'].map(r => `<button type="button" class="btn ${p.bonus === r ? 'on' : ''}" aria-pressed="${p.bonus === r}" data-a="bonus:${r}">1 ${low(r)}</button>`).join('')}</div></div>
-      ${row('Buy resources', bought ? `${bought} for ${usd(f.buyCost)}` : 'Market price + $1k each', btn('open:buy', bought ? 'Change' : 'Buy'))}</div>`;
+      ${row('Buy coal to run factories', p.earlyCoal ? `Costs ${usd(f.coalCost)}` : `${usd(E.buyPrice(S, 'coal'))} each`, step('coal', p.earlyCoal, 0, E.buyLimit(S, 'coal'), 'coal'))}</div>`;
 
     const prod = S.groups.map((g, i) => {
       const T = E.TYPES[g.type], out = g.run * E.outputOf(S, g.type, g.level, g), c = { cash: g.run * E.runCash(S, g.type, g), coal: g.run * (T.run.coal || 0) };
       const sub = g.run ? `${T.uses ? `Up to ${out}` : `+${out}`} ${low(T.makes)}, costs ${costText(c)}` : 'Not running';
       return row(`${g.count === 1 ? T.name : T.plural} ${dots(g.level)}`, `${tags(g) ? cap(tags(g)) + '. ' : ''}${sub}`, step(`run:${i}`, `${g.run}<small>/${g.count}</small>`, 0, g.count, `${T.plural} level ${g.level} running`));
     }).join('');
-    const builds = p.builds.map((b, i) => row(buildName(b), costText(E.itemCost(S, b)), btn(`unplan:${i}`, 'Remove', 'plain'))).join('');
-    const rolls = f.rollTotal ? row('Rolls to build outside cities', '', `<span class="amt loss">${signed(-f.rollTotal)}</span>`) : '';
+    const cities = `<div class="card">${[['major', 'Major cities', 'Each buys 10 steel and 10 refined oil'], ['minor', 'Minor cities', `Each buys ${E.minorBuys(S)} wood and ${E.minorBuys(S)} coal`]].map(([k, n, t]) => row(n, t, step(`city:${k}`, E.citiesSet(S) ? S.cities[k] : '?', 0, 20, n.toLowerCase()))).join('')}</div>`;
 
     const sell = E.SELLABLE.map(r => {
-      const have = Math.max(0, f.afterBuild.res[r]), isAll = S.sell[r] === 'all';
-      return `<div class="row"><div><strong>${E.RES_NAME[r]}</strong><small>${usd(E.sellPrice(S, r))} each${f.soldValue[r] ? `, <span class="gain">${signed(f.soldValue[r])}</span>` : ''}</small></div>
-        <button type="button" class="btn ${isAll ? 'on' : ''}" aria-pressed="${isAll}" aria-label="Always sell all ${low(r)}" data-a="sellall:${r}">All</button>${step(`sell:${r}`, `${f.sold[r]}<small>/${have}</small>`, 0, have, `${low(r)} to sell`)}</div>`;
+      const have = Math.max(0, f.have[r]), limit = E.sellLimit(S, r), most = Math.min(have, limit), isAll = S.sell[r] === 'all';
+      const why = have > limit ? `Cities take ${limit} of ${have}` : f.kept[r] ? `Keeping ${f.kept[r]} for building` : '';
+      return `<div class="row"><div><strong>${E.RES_NAME[r]}</strong><small>${usd(E.sellPrice(S, r))} each${f.soldValue[r] ? `, <span class="gain">${signed(f.soldValue[r])}</span>` : ''}</small>${why ? `<small>${why}</small>` : ''}</div>
+        <button type="button" class="btn ${isAll ? 'on' : ''}" aria-pressed="${isAll}" aria-label="Always sell all ${low(r)}" data-a="sellall:${r}">All</button>${step(`sell:${r}`, `${f.sold[r]}<small>/${most}</small>`, 0, most, `${low(r)} to sell`)}</div>`;
     }).join('');
     const extra = (E.active(S, 'interstate') ? row('Interstate shipments', '$1k tax each', step('ship', p.shipments, 0, 99, 'shipments')) : '') +
       (S.power ? row('Units sold in your states', 'Political Power pays $1k more each', step('psales', Math.min(p.powerSales, f.units), 0, f.units, 'units sold in your states')) : '');
@@ -106,9 +105,10 @@
 
     return holdings(f) +
       section('Start of turn', '', notes(f, ['start']) + start) +
-      section('Production', f.runCost ? costText({ cash: f.runCost, coal: f.coalUse }) : '', notes(f, ['produce']) + `<div class="card">${prod || '<p class="empty">No buildings yet. Add them on the Buildings tab.</p>'}</div>`) +
-      section('Build and upgrade', costText(f.buildTotal) === 'free' ? '' : costText(f.buildTotal), notes(f, ['build']) + `<div class="card">${builds + rolls}${row(builds ? 'Add more' : 'Nothing planned', '', btn('tab:build', 'Choose'))}</div>`) +
+      section('Production', f.runCost ? costText({ cash: f.runCost, coal: f.coalUse }) : '', notes(f, ['produce']) + `<div class="card">${prod || '<p class="empty">No buildings yet. Add them on the Buy tab.</p>'}</div>`) +
+      section('Connected cities', '', (E.citiesSet(S) ? '' : '<p class="note">Enter your cities to apply their buying and selling limits.</p>') + cities) +
       section('Sell', f.sales ? signed(f.sales) : '', notes(f, ['sell']) + `<div class="card">${sell}${extra}${row('Sell prices', 'Update when the market moves', btn('open:prices', 'Change'))}</div>`) +
+      section('Buy', f.spend ? signed(-f.spend) : '', notes(f, ['buy']) + `<div class="card">${row(p.builds.length ? `${p.builds.length} planned` : 'Nothing planned', `${usd(f.cashToSpend)} to spend after selling`, btn('tab:build', 'Open'))}</div>`) +
       section('Invest', '', notes(f, ['invest']) + `<div class="card">${inv}${row('Banks and shares', '', btn('tab:money', 'Open'))}</div>`);
   }
   function buildName(b) {
@@ -119,43 +119,73 @@
     return `Bank ${b.i + 1} to level ${S.banks[b.i].level + 1}`;
   }
 
-  // ---- Buildings ---------------------------------------------------------
-  /** What's missing to add this cost on top of the plan, or ''. */
-  function missing(f, c) {
-    const out = [], a = f.afterBuild;
-    if (c.cash > a.cash) out.push(usd(c.cash - Math.max(0, a.cash)));
-    ['wood', 'steel', 'oil'].forEach(r => { if ((c[r] || 0) > a.res[r]) out.push(`${c[r] - Math.max(0, a.res[r])} ${low(r)}`); });
-    return out.join(' and ');
+  // ---- Buy -----------------------------------------------------------------
+  /** Try an item on top of the plan: what it would be short of, and what it would auto-buy. */
+  function tryItem(f, item) {
+    const s = E.clone(S);
+    s.plan.builds.push(item);
+    const g = E.forecast(s), block = g.blocks.find(b => b.step === 'buy');
+    const extra = E.SELLABLE.filter(r => g.auto[r] > f.auto[r]).map(r => `${g.auto[r] - f.auto[r]} ${low(r)}`);
+    const short = g.spend - Math.max(0, g.cashToSpend);
+    return { bad: block ? (short > 0 ? `Short ${usd(short)}` : block.text) : '', auto: extra.length ? `Also buys ${extra.join(' and ')} for ${usd(g.autoCost - f.autoCost)}` : '' };
   }
-  function buyButton(f, a, label, c, off) {
-    const m = missing(f, c);
-    return `<button type="button" class="btn upg ${m ? 'cant' : ''}" data-a="${a}" ${off || m ? 'disabled style="opacity:1"' : ''}><span>${label}<small>${m ? `Short ${m}` : 'Tap to add to this turn'}</small></span><span>${costText(c)}</span></button>`;
+  function buyButton(f, a, label, item, off) {
+    const t = tryItem(f, item), c = E.itemCost(S, item);
+    return `<button type="button" class="btn upg ${t.bad ? 'cant' : ''}" data-a="${a}" ${off || t.bad ? 'disabled style="opacity:1"' : ''}><span>${label}<small>${off ? 'All of these are planned' : t.bad || t.auto || 'Tap to add'}</small></span><span>${costText(c)}</span></button>`;
+  }
+  const rollText = t => (E.rollNeeded(S, t) === 1 ? 'a 1' : `1-${E.rollNeeded(S, t)}`);
+  function cartItem(b, i) {
+    const head = row(buildName(b), b.gaveUp ? 'Not built' : costText(E.itemCost(S, b)), btn(`unplan:${i}`, 'Remove', 'plain'));
+    if (b.kind !== 'build' || !E.TYPES[b.type].roll) return head;
+    const need = E.rollNeeded(S, b.type), each = E.rollCost(S, b.type);
+    const where = `<div class="pair" role="group" aria-label="Where to build">${[[0, 'In a city'], [1, 'Outside a city']].map(([v, n]) => `<button type="button" class="btn ${!!b.outside === !!v ? 'on' : ''}" aria-pressed="${!!b.outside === !!v}" data-a="where:${i}:${v}">${n}</button>`).join('')}</div>`;
+    const dice = b.outside ? `<div class="dice"><div class="faces" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(n => `<i class="${n <= need ? 'hit' : ''}">${n}</i>`).join('')}</div><p><strong>Roll ${rollText(b.type)} to build.</strong> ${usd(each)} a try, about ${6 / need} tries on average.</p></div>
+      ${row('Tries paid', signed(-E.itemRolls(S, b)), step(`tries:${i}`, b.tries, 1, 99, 'tries'))}${row('Gave up', 'Pay for the rolls only', toggle(`gaveup:${i}`, b.gaveUp, 'Gave up'))}` : '';
+    return `<div class="cart">${head}<div class="where">${where}</div>${dice}</div>`;
+  }
+  function comparison(f) {
+    const c = E.compare(S, f), a = c.now, b = c.after;
+    const line = (n, k, sign = 1) => (a[k] || b[k] ? `<tr><th scope="row">${n}</th><td>${signed(sign * a[k] || 0)}</td><td>${signed(sign * b[k] || 0)}</td></tr>` : '');
+    const left = E.SELLABLE.filter(r => b.unsold[r]).map(r => `${b.unsold[r]} ${low(r)}`).join(' and ');
+    const verdict = c.gain > 0 ? `<span class="gain">${signed(c.gain)} a turn.</span>${c.turns ? ` Pays for itself in ${c.turns} turn${c.turns > 1 ? 's' : ''}.` : ''}` : c.gain < 0 ? `<span class="loss">${signed(c.gain)} a turn.</span> This plan lowers your regular profit.` : S.plan.builds.length ? 'This plan does not change your regular profit.' : 'Add something below to see the difference.';
+    return `<div class="card"><table class="cmp"><thead><tr><td></td><th scope="col">Now</th><th scope="col">After buying</th></tr></thead><tbody>${line('Sales', 'sales')}${line('Running costs', 'running', -1)}${line('Coal bought', 'coalCost', -1)}${line('Dividends', 'dividends')}${line('Bank profit', 'bank')}
+      <tr class="t"><th scope="row">Profit</th><td>${signed(a.profit)}</td><td class="${c.gain > 0 ? 'gain' : c.gain < 0 ? 'loss' : ''}">${signed(b.profit)}</td></tr></tbody></table><p class="verdict">${verdict}${left ? ` ${left} would go unsold each turn, so connect more cities.` : ''}</p></div>
+      <p class="under">A regular turn sells what it makes and buys any coal it lacks. Goods you already hold are not counted${S.events.length ? '. Event cards in play are' : ''}.</p>`;
   }
   function viewBuild(f) {
     const p = S.plan;
-    const owned = E.TYPE_KEYS.filter(t => S.groups.some(g => g.type === t) || p.builds.some(b => b.kind === 'build' && b.type === t));
+    const autos = E.SELLABLE.filter(r => f.auto[r]).map(r => row(`${f.auto[r]} ${low(r)}`, 'Bought for you, to build with', `<span class="amt">${usd(f.auto[r] * E.buyPrice(S, r))}</span>`)).join('');
+    const extras = E.SELLABLE.filter(r => p.extra[r]).map(r => `${p.extra[r]} ${low(r)}`).join(', ');
+    const cart = `<div class="card">${p.builds.map(cartItem).join('') || '<p class="empty">Nothing yet. Pick upgrades and buildings below.</p>'}${autos}${row('Extra resources', extras || 'To keep for later', btn('open:buy', extras ? 'Change' : 'Buy'))}</div>`;
+
+    const goods = E.RES.filter(r => f.res[r] > 0).map(r => `${f.res[r]} ${low(r)}`).join(', ');
+    const left = `<div class="card">${led('Cash after selling', f.cashToSpend, 'cash')}${f.need.cash ? led('Buildings and upgrades', -f.need.cash) : ''}${f.rollTotal ? led('Dice rolls', -f.rollTotal) : ''}${f.autoCost ? led('Missing materials', -f.autoCost) : ''}${f.extraCost ? led('Extra resources', -f.extraCost) : ''}${f.invest ? led('Bank deposits', -f.invest) : ''}${f.tradeNet ? led('Shares', f.tradeNet) : ''}${led('Cash left', f.cash, 'cash')}<div class="led"><span>Goods left</span><span class="right">${goods || 'None'}</span></div></div>`;
+
+    const owned = E.TYPE_KEYS.filter(t => S.groups.some(g => g.type === t));
     const rest = E.TYPE_KEYS.filter(t => !owned.includes(t));
+    const count = t => p.builds.filter(b => b.kind === 'build' && b.type === t).length;
+    const newButton = t => buyButton(f, `build:${t}`, `Build ${count(t) ? 'another' : 'one'}`, { kind: 'build', type: t }) + (E.TYPES[t].roll ? `<p class="sub hint">Outside a city: roll ${rollText(t)}, ${usd(E.rollCost(S, t))} a try</p>` : '') + (count(t) ? `<div class="planned"><span>${count(t)} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : '');
     const cards = owned.map(t => {
-      const T = E.TYPES[t], n = p.builds.filter(b => b.kind === 'build' && b.type === t).length;
+      const T = E.TYPES[t];
       const groups = S.groups.map((g, i) => {
         if (g.type !== t) return '';
         const up = E.upgradeCost(S, t, g.level), planned = p.builds.filter(b => b.kind === 'upgrade' && E.sameGroup(b, g)).length;
         const gain = up ? E.outputOf(S, t, g.level + 1, g) - E.outputOf(S, t, g.level, g) : 0;
         return `<div class="group"><div class="head"><div><strong>${g.count} × ${dots(g.level)}${gname(g)}</strong></div>${btn(`open:group:${i}`, 'Edit', 'plain')}</div>
           <div class="facts"><div>${E.outputOf(S, t, g.level, g)} ${low(T.makes)}<small>makes each</small></div><div>${costText({ cash: E.runCash(S, t, g), coal: T.run.coal })}<small>to run each</small></div><div>${T.store[g.level - 1]}<small>storage each</small></div></div>
-          ${up ? buyButton(f, `upgrade:${i}`, `Upgrade one: +${gain} ${low(T.makes)} a turn`, up, planned >= g.count) : '<p class="sub">Top level</p>'}
+          ${up ? buyButton(f, `upgrade:${i}`, `Upgrade one: +${gain} ${low(T.makes)} a turn`, { kind: 'upgrade', type: t, level: g.level, canada: g.canada, power: g.power }, planned >= g.count) : '<p class="sub">Top level</p>'}
           ${planned ? `<div class="planned"><span>${planned} upgrade${planned > 1 ? 's' : ''} planned</span>${btn(`unupgrade:${i}`, 'Undo one', 'plain')}</div>` : ''}</div>`;
       }).join('');
-      return `<div class="card"><div class="type">${icon(T.makes)}<h3>${T.plural}</h3>${btn(`open:new:${t}`, 'Build')}</div>${groups}${n ? `<div class="group planned" style="margin:0"><span>${n} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : ''}</div>`;
+      return `<div class="card"><div class="type">${icon(T.makes)}<h3>${T.plural}</h3>${btn(`open:new:${t}`, 'Info', 'plain')}</div>${groups}<div class="group">${newButton(t)}</div></div>`;
     }).join('');
-    const others = rest.length ? `<div class="card">${rest.map(t => row(E.TYPES[t].name, costText(E.buildCost(S, t)), btn(`open:new:${t}`, 'Build'))).join('')}</div>` : '';
+    const others = rest.map(t => `<div class="card"><div class="type">${icon(E.TYPES[t].makes)}<h3>${E.TYPES[t].name}</h3>${btn(`open:new:${t}`, 'Info', 'plain')}</div><div class="group">${newButton(t)}</div></div>`).join('');
 
     const planned = p.builds.filter(b => b.kind === 'track').length, full = S.tracks + planned >= E.trackCap(S);
-    const tc = E.buildCost(S, 'track');
     const rail = section('Railroads', `Limit ${E.trackCap(S)}`, `<div class="card"><div class="group"><div class="head"><div><strong>${S.tracks} track${S.tracks === 1 ? '' : 's'}</strong><span class="sub">Free to use</span></div>${btn('open:tracks', 'Edit', 'plain')}</div>
-      <div style="margin-top:8px">${full ? '<p class="sub">No track left to build</p>' : buyButton(f, 'track', 'Build one track', tc)}</div>
+      <div style="margin-top:8px">${full ? '<p class="sub">No track left to build</p>' : buyButton(f, 'track', 'Build one track', { kind: 'track' })}</div>
       ${planned ? `<div class="planned"><span>${planned} planned</span>${btn('untrack', 'Undo one', 'plain')}</div>` : ''}</div></div>`);
-    return holdings(f) + (notes(f, ['build']) ? `<section>${notes(f, ['build'])}</section>` : '') + section('Buildings', '', cards + others) + rail;
+    return section('Buying this turn', '', notes(f, ['buy', 'invest']) + cart) + section('Left over', '', left) + section('Profit each turn', '', comparison(f)) +
+      (cards ? section('Your buildings', '', cards) : '') + (others ? section(cards ? 'Other buildings' : 'Buildings', '', others) : '') + rail;
   }
 
   // ---- Banks and shares --------------------------------------------------
@@ -166,7 +196,7 @@
       const up = real && b.level === src.level ? E.upgradeCost(S, 'bank', src.level) : null;
       return `<div class="group"><div class="head"><div><strong>${real ? `Bank ${i + 1}` : 'New bank'}</strong> ${dots(b.level)}<span class="sub">${real && src.deposit ? `Pays ${usd(E.bankPayout(src))} this turn` : 'Nothing to collect this turn'}</span></div>${real ? btn(`open:bank:${i}`, 'Edit', 'plain') : btn(`unplan:${i}`, 'Remove', 'plain')}</div>
         <div class="row" style="padding:8px 0"><div><strong>Deposit</strong><small>Limit ${usd(max)}, returns ${usd(E.bankReturn(b.invest))}</small></div>${btn(`investmax:${b.ref}`, 'Max', b.invest === max ? 'on' : '')}<div class="step"><button type="button" data-a="invest:${b.ref}:-1" aria-label="Deposit less" ${b.invest <= 0 ? 'disabled' : ''}>−</button><output>${usd(b.invest)}</output><button type="button" data-a="invest:${b.ref}:1" aria-label="Deposit more" ${b.invest >= max ? 'disabled' : ''}>+</button></div></div>
-        ${up ? buyButton(f, `bankup:${i}`, `Upgrade: limit ${usd(E.BANK.max[src.level])}`, up) : real && b.level > src.level ? `<div class="planned"><span>Upgrade planned</span>${btn(`unbankup:${i}`, 'Undo', 'plain')}</div>` : ''}</div>`;
+        ${up ? buyButton(f, `bankup:${i}`, `Upgrade: limit ${usd(E.BANK.max[src.level])}`, { kind: 'bankup', i }) : real && b.level > src.level ? `<div class="planned"><span>Upgrade planned</span>${btn(`unbankup:${i}`, 'Undo', 'plain')}</div>` : ''}</div>`;
     }).join('');
     const shares = E.COMPANIES.map(k => {
       const st = S.stocks[k], t = p.trades[k], cash = E.tradeCash(S, st.step, t);
@@ -174,9 +204,9 @@
         <div class="row" style="padding:8px 0"><div><strong>Price ${usd(E.SHARE_PRICE[st.step])}</strong><small>Dividend ${usd(E.DIVIDEND[st.step])}</small></div>${step(`price:${k}`, st.step + 1, 1, E.maxStep(S) + 1, `price step for ${k}`)}</div>
         <div class="row" style="padding:8px 0 0"><div><strong>${t > 0 ? `Buy ${t}` : t < 0 ? `Sell ${-t}` : 'Buy or sell'}</strong><small class="${cash < 0 ? 'loss' : cash > 0 ? 'gain' : ''}">${t ? signed(cash) : 'This turn'}</small></div>${step(`trade:${k}`, t, -st.shares, E.maxShares(S) - st.shares, `${k} shares`)}</div></div>`;
     }).join('');
-    const note = notes(f, ['invest', 'build']);
+    const note = notes(f, ['invest', 'buy']);
     return (note ? `<section>${note}</section>` : '') +
-      section('Banks', `Return ${E.BANK.percent / 100}x next turn, rounded up`, `<div class="card">${banks}<div class="group">${buyButton(f, 'buybank', 'Build a bank', E.buildCost(S, 'bank'))}</div></div>`) +
+      section('Banks', `Return ${E.BANK.percent / 100}x next turn, rounded up`, `<div class="card">${banks}<div class="group">${buyButton(f, 'buybank', 'Build a bank', { kind: 'bank', invest: 0 })}</div></div>`) +
       section('Shares', `Up to ${E.maxShares(S)} per company`, `<div class="card">${shares}</div>`);
   }
 
@@ -190,7 +220,7 @@
     }).join('');
     const mono = E.SELLABLE.map(r => row(E.RES_NAME[r], `Sells for ${usd(E.MONOPOLY[r])} more`, toggle(`mono:${r}`, S.monopoly[r], `${E.RES_NAME[r]} monopoly`))).join('');
     return section('Active events', '', `<div class="card">${act || '<p class="empty">Nothing in play. Costs and prices are normal.</p>'}<div class="group">${btn('open:events', 'Play an event card', 'go wide')}</div></div>`) +
-      section('Political Power', '', `<div class="card">${row('I own every building in a state color', 'Strikes do not affect you, except the national strike. Mark buildings in those states with Edit on the Buildings tab.', toggle('power', S.power, 'Political Power'))}</div>`) +
+      section('Political Power', '', `<div class="card">${row('I own every building in a state color', 'Strikes do not affect you, except the national strike. Mark buildings in those states with Edit on the Buy tab.', toggle('power', S.power, 'Political Power'))}</div>`) +
       section('Monopolies', 'Own 80%, at least 5', `<div class="card">${mono}</div>`);
   }
 
@@ -200,18 +230,14 @@
   const SHEETS = {
     cash: () => ['Cash on hand', `<p>In thousands. Use this for deals, tariffs and corrections.</p>${field('cash', S.cash, 'Cash in thousands')}${quick('cash', [-10, -5, 5, 10])}`],
     res: r => [E.RES_NAME[r], `<p>Correct what you hold now, for trades or lost goods.</p>${field(`res:${r}`, S.res[r], E.RES_NAME[r])}${quick(`res:${r}`, [-5, -3, 3, 5])}`],
-    buy: () => ['Buy resources', `<p>Buy at any point before you build. Coal bought now can run your factories this turn. You must be connected to the city. Each major city sells 5 steel and 5 refined oil. Each minor city sells 3 wood and 3 coal.</p><div class="card">${E.SELLABLE.map(r => row(E.RES_NAME[r], `${usd(E.buyPrice(S, r))} each`, step(`buy:${r}`, S.plan.buy[r], 0, 99, low(r)))).join('')}</div>`],
+    buy: () => ['Extra resources', `<p>Bought after you sell, to keep for later. Materials for buildings are bought for you, so you don't need to add them here.</p><div class="card">${E.SELLABLE.map(r => { const l = E.buyLimit(S, r), used = E.forecast(S).auto[r] + (r === 'coal' ? S.plan.earlyCoal : 0); return row(E.RES_NAME[r], `${usd(E.buyPrice(S, r))} each${l === Infinity ? '' : `, cities sell ${l}`}`, step(`buy:${r}`, S.plan.extra[r], 0, Math.max(0, l - used), low(r))); }).join('')}</div><p class="sub">Each major city sells 5 steel and 5 refined oil. Each minor city sells 3 wood and 3 coal.</p>`],
     prices: () => ['Sell prices', `<p>Set the market price on the board. Your bonuses are added for you.</p><div class="card">${E.SELLABLE.map(r => {
       const m = E.priceSet(S)[r], y = E.sellPrice(S, r), [lo, hi] = E.PRICE_TRACK[r];
       return row(E.RES_NAME[r], `${usd(lo)} to ${usd(hi)}${y > m ? `. You get ${usd(y)}` : ''}`, `<div class="step"><button type="button" data-a="market:${r}:-1" aria-label="Lower ${low(r)} price" ${m <= lo ? 'disabled' : ''}>−</button><output>${usd(m)}</output><button type="button" data-a="market:${r}:1" aria-label="Raise ${low(r)} price" ${m >= hi ? 'disabled' : ''}>+</button></div>`);
     }).join('')}</div><p class="sub">Each major city buys up to 10 steel and 10 refined oil. Each minor city buys up to ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} wood and ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} coal.</p>`],
-    new: (t, f) => {
-      const T = E.TYPES[t], n = S.plan.builds.filter(b => b.kind === 'build' && b.type === t).length;
-      const pure = E.active(S, 'pureFood');
-      return [`Build: ${T.name.toLowerCase()}`, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}</div>
-        ${buyButton(f, `build:${t}`, 'Build one', E.buildCost(S, t))}
-        ${n ? `<div class="planned"><span>${n} planned this turn</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : ''}
-        ${T.roll ? `<div class="card">${row('Rolls outside a city', `${usd(E.rollCost(S, t))} each, succeeds on ${pure ? '1' : T.roll === 1 ? '1-3' : '1-2'}`, step(`roll:${t}`, S.plan.rolls[t], 0, 99, 'rolls'))}</div>` : ''}
+    new: t => {
+      const T = E.TYPES[t];
+      return [T.plural, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span class="right">${i ? costText(E.upgradeCost(S, t, i)) : costText(E.buildCost(S, t))}<br>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}${T.roll ? `<div class="led"><span>Outside a city</span><span class="right">Roll ${rollText(t)}<br>${usd(E.rollCost(S, t))} a try, plus the building</span></div>` : ''}</div>
         <div class="card">${row('Already own one?', 'Add it without paying', btn(`addfree:${t}`, 'Add free'))}</div>`];
     },
     group: i => {
@@ -224,8 +250,8 @@
     tracks: () => ['Railroad tracks', `<p>This correction is free. Use it for bandits, storms and deals.</p><div class="card">${row('You own', `Limit ${E.trackCap(S)}`, step('tracks', S.tracks, 0, E.trackCap(S), 'tracks'))}</div>`],
     bank: i => S.banks[i] ? [`Bank ${+i + 1}`, `<div class="card">${row('Deposit inside', 'Money waiting to pay out', '')}</div>${field(`deposit:${i}`, S.banks[i].deposit, 'Deposit in thousands')}<div class="chips">${btn(`halve:${i}`, 'Halve deposit')}${btn(`dropbank:${i}`, 'Remove bank')}</div>`] : null,
     stock: k => [`${k} shares`, `<p>Free correction, for shares from event cards or deals.</p><div class="card">${row('You own', '', step(`shares:${k}`, S.stocks[k].shares, 0, E.maxShares(S), `${k} shares`))}</div>`],
-    ledger: (x, f) => ['This turn', `<div class="card">${f.sales || f.shipping ? led('Sales', f.sales) : ''}${f.dividends ? led('Dividends', f.dividends) : ''}${f.bankGain ? led('Bank profit', f.bankGain) : ''}${led('Running buildings', -f.runCost || 0)}${f.buyCost ? led('Resources bought', -f.buyCost) : ''}${f.shipping ? led('Interstate tax', -f.shipping) : ''}${led('Profit', f.profit, true)}</div>
-      <div class="card">${led('Cash now', S.cash, 'cash')}${led('Profit', f.profit)}${f.deposits ? led('Deposits returned', f.deposits) : ''}${f.buildTotal.cash ? led('Building and upgrades', -f.buildTotal.cash) : ''}${f.invest ? led('New bank deposits', -f.invest) : ''}${f.tradeNet ? led('Shares', f.tradeNet) : ''}${led('Cash after turn', f.cash, 'cash')}</div>
+    ledger: (x, f) => ['This turn', `<div class="card">${f.sales || f.shipping ? led('Sales', f.sales) : ''}${f.dividends ? led('Dividends', f.dividends) : ''}${f.bankGain ? led('Bank profit', f.bankGain) : ''}${led('Running buildings', -f.runCost || 0)}${f.coalCost ? led('Coal bought', -f.coalCost) : ''}${f.shipping ? led('Interstate tax', -f.shipping) : ''}${led('Profit', f.profit, true)}</div>
+      <div class="card">${led('Cash now', S.cash, 'cash')}${led('Profit', f.profit)}${f.deposits ? led('Deposits returned', f.deposits) : ''}${f.spend ? led('Buying', -f.spend) : ''}${f.invest ? led('New bank deposits', -f.invest) : ''}${f.tradeNet ? led('Shares', f.tradeNet) : ''}${led('Cash after turn', f.cash, 'cash')}</div>
       <div class="card"><div class="led t"><span>Coal used</span><span>${f.coalUse}</span></div>${E.RES.filter(r => f.made[r]).map(r => `<div class="led"><span>${E.RES_NAME[r]} made</span><span>${f.made[r]}</span></div>`).join('')}</div>`],
     events: () => {
       const list = fn => `<div class="card">${Object.keys(E.EVENTS).filter(k => fn(E.EVENTS[k])).map(k => `<button type="button" class="pick" data-a="play:${k}"><strong>${E.EVENTS[k].name}</strong><small>${k === 'kern' ? `${E.EVENTS[k].text} You owe ${usd(E.kernFine(S))}.` : E.EVENTS[k].text}</small></button>`).join('')}</div>`;
@@ -248,6 +274,10 @@
         return `<button type="button" class="pick" data-a="start:${k}"><strong>${c.name}</strong><small>${c.perk}</small>${k === 'none' ? '' : `<small class="gear">${gear}</small>`}</button>`;
       }).join('')}</div></div>`;
   }
+  function buyBar(f) {
+    const c = E.compare(S, f);
+    return `<small>Profit a turn</small><small>Cash left</small><b class="pt">${usd(c.now.profit)} → <span class="${c.gain < 0 ? 'loss' : 'gain'}">${usd(c.after.profit)}</span></b><b class="pt ${f.cash < 0 ? 'loss' : ''}">${usd(f.cash)}</b>`;
+  }
   function render() {
     const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.a : null;
     if (!S) { $('top').innerHTML = $('bar').innerHTML = ''; $('view').innerHTML = viewSetup(); return refocus(focus); }
@@ -256,8 +286,8 @@
       <div class="cash"><button type="button" data-a="open:cash" aria-label="Cash ${usd(S.cash)}. Edit">${usd(S.cash)}</button><span>${S.cash >= 1000 ? 'You have $1 million' : `${usd(1000 - S.cash)} to $1 million`}</span></div>
       <div class="goal"><i style="width:${E.clamp(S.cash / 10, 0, 100)}%"></i></div>`;
     $('view').innerHTML = { turn: viewTurn, build: viewBuild, money: viewMoney, events: viewEvents }[tab](f);
-    $('bar').innerHTML = `<div class="total"><button type="button" class="sum" data-a="open:ledger" aria-label="Profit ${usd(f.profit)}, cash after turn ${usd(f.cash)}. Show breakdown"><small>Profit</small><small>Cash after</small><b class="${f.profit < 0 ? 'loss' : 'gain'}">${signed(f.profit)}</b><b class="${f.cash < 0 ? 'loss' : ''}">${usd(f.cash)}</b></button>${bad ? btn('problem', 'Fix problem') : btn('end', 'End turn', 'go')}</div>
-      <nav aria-label="Screens">${[['turn', 'Turn'], ['build', 'Buildings'], ['money', 'Invest'], ['events', S.events.length ? `Events (${S.events.length})` : 'Events']].map(([k, n]) => `<button type="button" data-a="tab:${k}" ${tab === k ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
+    $('bar').innerHTML = `<div class="total"><button type="button" class="sum" data-a="open:ledger" aria-label="Profit ${usd(f.profit)}, cash after turn ${usd(f.cash)}. Show breakdown">${tab === 'build' ? buyBar(f) : `<small>Profit</small><small>Cash after</small><b class="${f.profit < 0 ? 'loss' : 'gain'}">${signed(f.profit)}</b><b class="${f.cash < 0 ? 'loss' : ''}">${usd(f.cash)}</b>`}</button>${bad ? btn('problem', 'Fix problem') : btn('end', 'End turn', 'go')}</div>
+      <nav aria-label="Screens">${[['turn', 'Turn'], ['build', 'Buy'], ['money', 'Invest'], ['events', S.events.length ? `Events (${S.events.length})` : 'Events']].map(([k, n]) => `<button type="button" data-a="tab:${k}" ${tab === k ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
     renderSheet(f);
     refocus(focus);
   }
@@ -294,7 +324,12 @@
     open, close,
     undo() { if (undo.length) { S = undo.pop(); save(); render(); } },
     bonus(r) { change(s => { s.plan.bonus = s.plan.bonus === r ? null : r; }); },
-    buy(r, n) { change(s => { s.plan.buy[r] = Math.max(0, s.plan.buy[r] + +n); }); },
+    buy(r, n) { change(s => { s.plan.extra[r] = Math.max(0, s.plan.extra[r] + +n); }); },
+    coal(n) { change(s => { s.plan.earlyCoal = Math.max(0, s.plan.earlyCoal + +n); }); },
+    city(k, n) { change(s => { if (!E.citiesSet(s)) s.cities = { major: 0, minor: 0 }; s.cities[k] += +n; }); },
+    where(i, v) { change(s => { const b = s.plan.builds[i]; b.outside = v === '1'; b.tries = b.tries || 1; b.gaveUp = false; }); },
+    tries(i, n) { change(s => { s.plan.builds[i].tries = Math.max(1, s.plan.builds[i].tries + +n); }); },
+    gaveup(i) { change(s => { s.plan.builds[i].gaveUp = !s.plan.builds[i].gaveUp; }); },
     run(i, n) { change(s => { s.groups[i].run += +n; }); },
     sell(r, n) { const f = E.forecast(S); change(s => { s.sell[r] = Math.max(0, f.sold[r] + +n); }); },
     sellall(r) { change(s => { s.sell[r] = s.sell[r] === 'all' ? 0 : 'all'; }); },
@@ -306,7 +341,6 @@
     build(t) { change(s => { s.plan.builds.push({ kind: 'build', type: t }); }); },
     unbuild(t) { dropLast(b => b.kind === 'build' && b.type === t); },
     unplan(i) { change(s => { s.plan.builds.splice(+i, 1); }); },
-    roll(t, n) { change(s => { s.plan.rolls[t] = Math.max(0, s.plan.rolls[t] + +n); }); },
     addfree(t) { change(s => { E.addBuildings(s, { type: t, level: 1 }, 1); }); toast(`${E.TYPES[t].name} added.`); close(); },
     track() { change(s => { s.plan.builds.push({ kind: 'track' }); }); },
     untrack() { dropLast(b => b.kind === 'track'); },
@@ -344,10 +378,9 @@
     problem() {
       const at = E.forecast(S).blocks[0].step;
       if (sheet) close();
-      tab = 'turn'; render();
+      tab = at === 'buy' ? 'build' : 'turn'; render();
       const n = document.querySelector('.note.bad');
       if (n) n.scrollIntoView({ block: 'center' }); else scrollTo(0, 0);
-      return at;
     },
     end() {
       const before = E.clone(S), f = E.forecast(S);

@@ -83,11 +83,12 @@
   function newGame(character, ohio) {
     const c = CHARACTERS[character], o = ohio ? 1 : 0;
     const s = {
-      v: 2, character, ohio: !!ohio, turn: 1, cash: c.cash,
+      v: 3, character, ohio: !!ohio, turn: 1, cash: c.cash,
       res: { wood: c.wood, coal: c.coal, iron: 0, steel: 0, crude: 0, oil: 0 },
       groups: [], tracks: c.tracks[o],
       banks: [], stocks: {}, prices: priceEnd(0), events: [],
       monopoly: { wood: false, coal: false, steel: false, oil: false }, power: false,
+      cities: { major: null, minor: null },
       plan: emptyPlan(), sell: { wood: 0, coal: 0, steel: 'all', oil: 'all' }, log: [],
     };
     COMPANIES.forEach(k => { s.stocks[k] = { shares: 0, step: 0 }; });
@@ -96,7 +97,7 @@
     return s;
   }
   function emptyPlan() {
-    return { bonus: null, buy: { wood: 0, coal: 0, steel: 0, oil: 0 }, builds: [], rolls: { lumber: 0, coal: 0, iron: 0, field: 0 }, trades: { AC: 0, DC: 0, Ford: 0 }, shipments: 0, powerSales: 0 };
+    return { bonus: null, earlyCoal: 0, extra: { wood: 0, coal: 0, steel: 0, oil: 0 }, builds: [], trades: { AC: 0, DC: 0, Ford: 0 }, shipments: 0, powerSales: 0 };
   }
 
   const sameGroup = (a, b) => a.type === b.type && a.level === b.level && !!a.canada === !!b.canada && !!a.power === !!b.power;
@@ -169,7 +170,12 @@
     return { ...TYPES[type].up[depressed(s)][level - 1] };
   };
   const rollCost = (s, type) => TYPES[type].roll + (active(s, 'pureFood') ? 1 : 0);
+  /** Highest die roll that succeeds outside a city. */
+  const rollNeeded = (s, type) => (active(s, 'pureFood') ? 1 : TYPES[type].roll === 1 ? 3 : 2);
+  const itemRolls = (s, b) => (b.kind === 'build' && b.outside ? b.tries * rollCost(s, b.type) : 0);
+  /** Price of a planned item, without its dice rolls. */
   function itemCost(s, b) {
+    if (b.gaveUp) return {};
     if (b.kind === 'upgrade') return upgradeCost(s, b.type, b.level);
     if (b.kind === 'bankup') return upgradeCost(s, 'bank', s.banks[b.i].level);
     return buildCost(s, b.kind === 'build' ? b.type : b.kind);
@@ -177,6 +183,14 @@
 
   const bankReturn = n => Math.ceil(n * BANK.percent / 100);
   const bankPayout = b => bankReturn(b.deposit);
+
+  // What connected cities trade in one turn. No limit applies until the player enters their cities.
+  const citiesSet = s => s.cities.major !== null;
+  const cityCount = (s, r) => (!citiesSet(s) ? Infinity : r === 'steel' || r === 'oil' ? s.cities.major : s.cities.minor);
+  const minorBuys = s => (s.character === 'weyerhaeuser' || s.character === 'carter' ? 8 : 3);
+  const times = (n, each) => (n === Infinity ? Infinity : n * each);
+  const sellLimit = (s, r) => times(cityCount(s, r), r === 'steel' || r === 'oil' ? 10 : minorBuys(s));
+  const buyLimit = (s, r) => times(cityCount(s, r), r === 'steel' || r === 'oil' ? 5 : 3);
 
   const maxStep = s => (s.ohio ? 3 : 7);
   const maxShares = s => (s.ohio ? 4 : 8);
@@ -202,10 +216,10 @@
     const deposits = sum(s.banks, b => b.deposit);
     cash += dividends + payout;
     if (p.bonus) res[p.bonus]++;
-    const buyCost = sum(SELLABLE, r => p.buy[r] * buyPrice(s, r));
-    SELLABLE.forEach(r => { res[r] += p.buy[r]; });
-    if (buyCost > cash) blocks.push({ step: 'start', text: `You are $${buyCost - cash}k short for the resources you're buying` });
-    cash -= buyCost;
+    const coalCost = p.earlyCoal * buyPrice(s, 'coal');
+    res.coal += p.earlyCoal;
+    if (coalCost > cash) blocks.push({ step: 'start', text: `You are $${coalCost - cash}k short for the coal you're buying` });
+    cash -= coalCost;
 
     // 2. Production: everything is paid before any output arrives
     let runCost = 0, coalUse = 0;
@@ -230,25 +244,14 @@
     res.coal -= coalUse;
     RES.forEach(r => { res[r] += made[r] - (used[r] || 0); });
 
-    // 3. Build and upgrade
-    const beforeBuild = { cash, res: { ...res } };
-    const buildTotal = { cash: 0, wood: 0, steel: 0, oil: 0 };
-    p.builds.forEach(b => { const c = itemCost(s, b); for (const k in c) buildTotal[k] += c[k]; });
-    const rollTotal = sum(Object.keys(p.rolls), t => p.rolls[t] * rollCost(s, t));
-    buildTotal.cash += rollTotal;
-    if (buildTotal.cash > Math.max(0, cash)) blocks.push({ step: 'build', text: `You are $${buildTotal.cash - Math.max(0, cash)}k short to build. Sales come after building` });
-    ['wood', 'steel', 'oil'].forEach(r => {
-      if (buildTotal[r] > res[r]) blocks.push({ step: 'build', text: `You need ${buildTotal[r] - Math.max(0, res[r])} more ${RES_NAME[r].toLowerCase()} to build` });
-      res[r] -= buildTotal[r];
-    });
-    cash -= buildTotal.cash;
-    const afterBuild = { cash, res: { ...res } };
-
-    // 4. Sell
-    const sold = {}, soldValue = {};
+    // 3. Sell. "All" holds back what the planned buildings need
+    const need = { cash: 0, wood: 0, steel: 0, oil: 0 };
+    p.builds.forEach(b => { const c = itemCost(s, b); for (const k in c) need[k] += c[k]; });
+    const have = { ...res }, sold = {}, soldValue = {}, kept = {};
     SELLABLE.forEach(r => {
-      const have = Math.max(0, res[r]);
-      sold[r] = s.sell[r] === 'all' ? have : Math.min(s.sell[r], have);
+      const limit = sellLimit(s, r);
+      kept[r] = s.sell[r] === 'all' ? Math.min(have[r], need[r] || 0) : 0;
+      sold[r] = Math.max(0, Math.min(limit, s.sell[r] === 'all' ? have[r] - kept[r] : Math.min(s.sell[r], have[r])));
       soldValue[r] = sold[r] * sellPrice(s, r);
       res[r] -= sold[r];
     });
@@ -257,6 +260,26 @@
     const shipping = active(s, 'interstate') ? p.shipments : 0;
     const sales = sum(SELLABLE, r => soldValue[r]) + powerBonus;
     cash += sales - shipping;
+    const cashToSpend = cash;
+
+    // 4. Buy: extra goods, missing materials, buildings and dice rolls
+    const auto = {};
+    let extraCost = 0, autoCost = 0, ownMaterials = 0;
+    SELLABLE.forEach(r => {
+      res[r] += p.extra[r];
+      extraCost += p.extra[r] * buyPrice(s, r);
+      const n = need[r] || 0;
+      auto[r] = Math.max(0, n - Math.max(0, res[r]));
+      autoCost += auto[r] * buyPrice(s, r);
+      ownMaterials += (n - auto[r]) * sellPrice(s, r);
+      res[r] += auto[r] - n;
+      const wanted = auto[r] + p.extra[r] + (r === 'coal' ? p.earlyCoal : 0), limit = buyLimit(s, r);
+      if (wanted > limit) blocks.push({ step: 'buy', text: `You need to buy ${wanted} ${RES_NAME[r].toLowerCase()}, but your cities sell ${limit} a turn` });
+    });
+    const rollTotal = sum(p.builds, b => itemRolls(s, b));
+    const spend = need.cash + rollTotal + autoCost + extraCost;
+    if (spend > Math.max(0, cash)) blocks.push({ step: 'buy', text: `You are $${spend - Math.max(0, cash)}k short for what you're buying` });
+    cash -= spend;
 
     // 5. Bank deposits, then shares
     const slots = bankSlots(s);
@@ -272,7 +295,7 @@
     const cap = {};
     for (const g of s.groups) { const T = TYPES[g.type]; cap[T.makes] = (cap[T.makes] || 0) + T.store[g.level - 1] * g.count; }
     for (const b of p.builds) {
-      if (b.kind === 'build') cap[TYPES[b.type].makes] = (cap[TYPES[b.type].makes] || 0) + TYPES[b.type].store[0];
+      if (b.kind === 'build' && !b.gaveUp) cap[TYPES[b.type].makes] = (cap[TYPES[b.type].makes] || 0) + TYPES[b.type].store[0];
       if (b.kind === 'upgrade') { const T = TYPES[b.type]; cap[T.makes] += T.store[b.level] - T.store[b.level - 1]; }
     }
     ['iron', 'steel', 'crude', 'oil'].forEach(r => {
@@ -280,9 +303,9 @@
     });
 
     const bankGain = payout - deposits;
-    const profit = dividends + bankGain + sales - shipping - runCost - buyCost;
-    return { blocks, warnings, dividends, payout, deposits, bankGain, buyCost, runCost, coalUse, made, used, capacity,
-      beforeBuild, afterBuild, buildTotal, rollTotal, sold, soldValue, sales, powerBonus, shipping, invest, tradeNet, cap, units,
+    const profit = dividends + bankGain + sales - shipping - runCost - coalCost;
+    return { blocks, warnings, dividends, payout, deposits, bankGain, coalCost, runCost, coalUse, made, used, capacity,
+      need, auto, autoCost, extraCost, ownMaterials, rollTotal, spend, cashToSpend, have, kept, sold, soldValue, sales, powerBonus, shipping, invest, tradeNet, cap, units,
       profit, cash, res };
   }
 
@@ -296,16 +319,13 @@
     return out;
   }
 
-  /** Apply the whole plan. Returns a new state; throws if the plan can't be paid. */
-  function endTurn(state) {
-    const s = clone(state), f = forecast(s), p = s.plan;
-    if (f.blocks.length) throw new Error(f.blocks[0].text);
-    const slots = bankSlots(s);
-    s.cash = f.cash; s.res = f.res;
-    s.banks = slots.map(b => ({ level: b.level, deposit: b.invest, invest: b.invest }));
+  /** Carry out the planned purchases, bank deposits and share trades on s itself. */
+  function applyPlan(s) {
+    const p = s.plan;
+    s.banks = bankSlots(s).map(b => ({ level: b.level, deposit: b.invest, invest: b.invest }));
     p.builds.forEach(b => {
       if (b.kind === 'upgrade' && removeBuilding(s, b)) addBuildings(s, { ...b, level: b.level + 1 }, 1);
-      if (b.kind === 'build') addBuildings(s, { type: b.type, level: 1 }, 1);
+      if (b.kind === 'build' && !b.gaveUp) addBuildings(s, { type: b.type, level: 1 }, 1);
       if (b.kind === 'track') s.tracks++;
     });
     COMPANIES.forEach(k => {
@@ -313,12 +333,59 @@
       st.shares += n;
       st.step = clamp(st.step + n, 0, maxStep(s));
     });
+    s.plan = emptyPlan();
+  }
+
+  /** Apply the whole turn. Returns a new state; throws if the plan can't be paid. */
+  function endTurn(state) {
+    const s = clone(state), f = forecast(s);
+    if (f.blocks.length) throw new Error(f.blocks[0].text);
+    applyPlan(s);
+    s.cash = f.cash; s.res = f.res;
     s.events.forEach(e => { e.rounds--; });
     s.events = s.events.filter(e => e.rounds > 0);
     s.log.unshift({ turn: s.turn, profit: f.profit, cash: f.cash });
     s.turn++;
-    s.plan = emptyPlan();
     return s;
+  }
+
+  /** Profit of a regular turn: sell what the turn makes, buy any coal it lacks. Ignores stock on hand. */
+  function normalTurn(s) {
+    const made = { wood: 0, coal: 0, iron: 0, steel: 0, crude: 0, oil: 0 };
+    let running = 0, coalUse = 0;
+    const factories = [];
+    for (const g of s.groups) {
+      const T = TYPES[g.type], out = outputOf(s, g.type, g.level, g), cost = runCash(s, g.type, g);
+      if (T.uses) { for (let i = 0; i < g.run; i++) factories.push({ T, out, cost }); continue; }
+      made[T.makes] += g.run * out;
+      running += g.run * cost;
+    }
+    // Biggest factories first; ones with no ore left stay idle and cost nothing
+    factories.sort((a, b) => b.out - a.out).forEach(({ T, out, cost }) => {
+      const n = Math.min(out, made[T.uses]);
+      if (!n) return;
+      made[T.uses] -= n; made[T.makes] += n;
+      running += cost; coalUse += T.run.coal;
+    });
+    const coalBought = Math.max(0, coalUse - made.coal), coalCost = coalBought * buyPrice(s, 'coal');
+    made.coal = Math.max(0, made.coal - coalUse);
+    const unsold = {};
+    const sales = sum(SELLABLE, r => {
+      const n = Math.min(made[r], sellLimit(s, r));
+      unsold[r] = made[r] - n;
+      return n * sellPrice(s, r);
+    });
+    const dividends = sum(COMPANIES, k => s.stocks[k].shares * DIVIDEND[s.stocks[k].step]);
+    const bank = sum(s.banks, b => { const n = Math.min(b.invest, BANK.max[b.level - 1]); return bankReturn(n) - n; });
+    return { sales, running, coalCost, dividends, bank, unsold, profit: sales - running - coalCost + dividends + bank };
+  }
+  /** A regular turn today against one after everything planned has been bought. */
+  function compare(state, f) {
+    const s = clone(state);
+    applyPlan(s);
+    const now = normalTurn(state), after = normalTurn(s), gain = after.profit - now.profit;
+    const cost = f.need.cash + f.rollTotal + f.autoCost + f.ownMaterials + Math.max(0, -f.tradeNet);
+    return { now, after, gain, cost, turns: gain > 0 && cost ? Math.ceil(cost / gain) : null };
   }
 
   function shiftShares(s, keys, n) { keys.forEach(k => { s.stocks[k].step = clamp(s.stocks[k].step + n, 0, maxStep(s)); }); }
@@ -351,6 +418,7 @@
     s.groups.forEach(g => { g.run = clamp(g.run, 0, g.count); left.set(g, g.count); });
     s.tracks = clamp(s.tracks, 0, trackCap(s));
     let room = trackCap(s) - s.tracks;
+    ['major', 'minor'].forEach(k => { if (s.cities[k] !== null) s.cities[k] = clamp(s.cities[k], 0, 20); });
     p.builds = p.builds.filter(b => {
       if (b.kind === 'upgrade') { const g = findGroup(s, b), n = g ? left.get(g) : 0; if (n < 1 || b.level > 2) return false; left.set(g, n - 1); }
       if (b.kind === 'bankup' && (!s.banks[b.i] || s.banks[b.i].level > 2)) return false;
@@ -365,7 +433,7 @@
     return s;
   }
 
-  /** Bring a game saved by the first version up to date. */
+  /** Bring a game saved by an earlier version up to date. */
   function migrate(s) {
     if (s.v === 1) {
       s.v = 2;
@@ -374,12 +442,19 @@
       s.events = s.events.filter(e => EVENTS[e.id] && EVENTS[e.id].rounds && e.pick !== 'rail');
       [s, ...s.events].forEach(x => { if (x.prices) SELLABLE.forEach(r => { x.prices[r] = clamp(x.prices[r], ...PRICE_TRACK[r]); }); });
     }
+    if (s.v === 2) {
+      s.v = 3;
+      s.cities = { major: null, minor: null };
+      const p = s.plan;
+      p.earlyCoal = p.buy.coal; p.extra = { ...p.buy, coal: 0 };
+      delete p.buy; delete p.rolls;
+    }
     return s;
   }
 
   const api = { RES, SELLABLE, RES_NAME, TYPES, TYPE_KEYS, BANK, COMPANIES, SHARE_PRICE, DIVIDEND, CHARACTERS, EVENTS, MONOPOLY,
     clone, clamp, newGame, emptyPlan, sameGroup, findGroup, addBuildings, removeBuilding, moveBuilding, active, runCash, outputOf,
-    migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, itemCost, bankReturn, bankPayout, bankSlots,
+    migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, rollNeeded, itemRolls, itemCost, citiesSet, minorBuys, sellLimit, buyLimit, compare, normalTurn, bankReturn, bankPayout, bankSlots,
     maxStep, maxShares, trackCap, tradeCash, forecast, endTurn, playEvent, kernFine, normalize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

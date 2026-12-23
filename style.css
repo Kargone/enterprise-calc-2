@@ -106,6 +106,25 @@ section > header span { color: var(--dim); text-align: right; }
 .upg.cant small { color: var(--loss); }
 .planned { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--gain); font-weight: 700; }
 
+/* Buy */
+.cart + .cart, .row + .cart, .cart + .row { border-top: 1px solid var(--line); }
+.where { padding: 0 12px 12px; }
+.dice { padding: 0 12px 10px; }
+.dice p { margin-top: 8px; }
+.faces { display: flex; gap: 6px; }
+.faces i { width: 32px; height: 32px; display: grid; place-items: center; font-style: normal; border: 1px solid var(--line); border-radius: 6px; color: var(--dim); }
+.faces .hit { background: var(--go); border-color: var(--go); color: var(--on-go); font-weight: 700; }
+.hint { margin-top: 6px; }
+.right { text-align: right; }
+.cmp { width: 100%; border-collapse: collapse; }
+.cmp th, .cmp td { padding: 7px 12px; text-align: right; font-weight: 500; }
+.cmp th:first-child { text-align: left; }
+.cmp thead th { color: var(--dim); }
+.cmp tbody tr { border-top: 1px solid var(--line); }
+.cmp .t > * { font-weight: 700; font-size: 20px; }
+.verdict { padding: 10px 12px; border-top: 1px solid var(--line); font-weight: 700; }
+.under { margin: 6px 4px 0; font-size: 15px; color: var(--dim); }
+
 /* Bottom bar */
 #bar { position: fixed; inset: auto 0 0; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 #bar:empty { display: none; }
@@ -113,6 +132,7 @@ section > header span { color: var(--dim); text-align: right; }
 .total .sum { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 16px; border: 0; background: none; padding: 0; text-align: left; min-height: 48px; }
 .total .sum small { font-size: 15px; color: var(--dim); }
 .total .sum b { font-size: 22px; line-height: 1.1; }
+.total .sum .pt { font-size: 18px; white-space: nowrap; }
 nav { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
 nav button { border: 0; background: none; min-height: 48px; color: var(--dim); border-top: 3px solid transparent; }
 nav button[aria-current=page] { color: var(--ink); font-weight: 700; border-top-color: var(--go); }

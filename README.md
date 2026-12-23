@@ -21,4 +21,9 @@ Static files with no build step. Host the folder anywhere (GitHub Pages works) a
 - Sell prices start at the bottom of their track: wood and coal $3k to $6k, steel and refined oil $4k to $11k, in $1k steps. Depression puts them at the bottom and War at the top; earlier prices return afterwards.
 - Character cards follow the front of the print sheet. Ohio mode halves the 4 free buildings to 2.
 - Where the rules show "A => B", B is used.
+- A turn runs: collect, produce, sell, buy, then bank deposits and shares. Sales can pay for buildings but not for running costs.
+- Selling "All" keeps the materials planned buildings need. Anything still missing is bought at market price + $1k.
+- Connected cities cap trade each turn. Major: buys 10 and sells 5 each of steel and refined oil. Minor: buys 3 (8 for Weyerhaeuser and Carter) and sells 3 each of wood and coal.
+- Building outside a city costs every roll plus the building.
+- "Profit each turn" compares a regular turn before and after the planned purchases, ignoring goods on hand.
 - Card rounds count down when you end your own turn.
