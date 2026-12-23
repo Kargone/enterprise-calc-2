@@ -27,7 +27,7 @@
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY));
-      if (d && d.S && d.S.v <= 3) {
+      if (d && d.S && d.S.v <= 4) {
         S = E.normalize(E.migrate(d.S));
         undo = (d.undo || []).map(E.migrate);
         lastTurn = d.lastTurn ? E.migrate(d.lastTurn) : null;
@@ -89,7 +89,7 @@
       const sub = g.run ? `${T.uses ? `Up to ${out}` : `+${out}`} ${low(T.makes)}, costs ${costText(c)}` : 'Not running';
       return row(`${g.count === 1 ? T.name : T.plural} ${dots(g.level)}`, `${tags(g) ? cap(tags(g)) + '. ' : ''}${sub}`, step(`run:${i}`, `${g.run}<small>/${g.count}</small>`, 0, g.count, `${T.plural} level ${g.level} running`));
     }).join('');
-    const cities = `<div class="card">${[['major', 'Major cities', 'Each buys 10 steel and 10 refined oil'], ['minor', 'Minor cities', `Each buys ${E.minorBuys(S)} wood and ${E.minorBuys(S)} coal`]].map(([k, n, t]) => row(n, t, step(`city:${k}`, E.citiesSet(S) ? S.cities[k] : '?', 0, 20, n.toLowerCase()))).join('')}</div>`;
+    const cities = `<div class="card">${[['major', 'Major cities', 'Each buys 10 steel and 10 refined oil'], ['minor', 'Minor cities', `Each buys ${E.minorBuys(S)} wood and ${E.minorBuys(S)} coal`]].map(([k, n, t]) => row(n, t, step(`city:${k}`, S.cities[k], 0, 20, n.toLowerCase()))).join('')}</div>`;
 
     const sell = E.SELLABLE.map(r => {
       const have = Math.max(0, f.have[r]), limit = E.sellLimit(S, r), most = Math.min(have, limit), isAll = S.sell[r] === 'all';
@@ -106,7 +106,7 @@
     return holdings(f) +
       section('Start of turn', '', notes(f, ['start']) + start) +
       section('Production', f.runCost ? costText({ cash: f.runCost, coal: f.coalUse }) : '', notes(f, ['produce']) + `<div class="card">${prod || '<p class="empty">No buildings yet. Add them on the Buy tab.</p>'}</div>`) +
-      section('Connected cities', '', (E.citiesSet(S) ? '' : '<p class="note">Enter your cities to apply their buying and selling limits.</p>') + cities) +
+      section('Connected cities', '', (S.cities.major + S.cities.minor ? '' : '<p class="note">Add the cities you are connected to. You can only sell and buy through them.</p>') + cities) +
       section('Sell', f.sales ? signed(f.sales) : '', notes(f, ['sell']) + `<div class="card">${sell}${extra}${row('Sell prices', 'Update when the market moves', btn('open:prices', 'Change'))}</div>`) +
       section('Buy', f.spend ? signed(-f.spend) : '', notes(f, ['buy']) + `<div class="card">${row(p.builds.length ? `${p.builds.length} planned` : 'Nothing planned', `${usd(f.cashToSpend)} to spend after selling`, btn('tab:build', 'Open'))}</div>`) +
       section('Invest', '', notes(f, ['invest']) + `<div class="card">${inv}${row('Banks and shares', '', btn('tab:money', 'Open'))}</div>`);
@@ -130,17 +130,18 @@
     return { bad: block ? (short > 0 ? `Short ${usd(short)}` : block.text) : '', auto: extra.length ? `Also buys ${extra.join(' and ')} for ${usd(g.autoCost - f.autoCost)}` : '' };
   }
   function buyButton(f, a, label, item, off) {
-    const t = tryItem(f, item), c = E.itemCost(S, item);
-    return `<button type="button" class="btn upg ${t.bad ? 'cant' : ''}" data-a="${a}" ${off || t.bad ? 'disabled style="opacity:1"' : ''}><span>${label}<small>${off ? 'All of these are planned' : t.bad || t.auto || 'Tap to add'}</small></span><span>${costText(c)}</span></button>`;
+    const t = tryItem(f, item), c = E.itemCost(S, item), roll = E.itemRolls(S, item);
+    if (roll) c.cash += roll;
+    return `<button type="button" class="btn upg ${t.bad ? 'cant' : ''}" data-a="${a}" ${off || t.bad ? 'disabled style="opacity:1"' : ''}><span>${label}<small>${off ? 'All of these are planned' : t.bad || t.auto || (roll ? 'Includes the first roll' : 'Tap to add')}</small></span><span>${costText(c)}</span></button>`;
   }
-  const rollText = t => (E.rollNeeded(S, t) === 1 ? 'a 1' : `1-${E.rollNeeded(S, t)}`);
+  const rollText = (t, canada) => (E.rollNeeded(S, t, canada) === 1 ? 'a 1' : `1-${E.rollNeeded(S, t, canada)}`);
   function cartItem(b, i) {
     const head = row(buildName(b), b.gaveUp ? 'Not built' : costText(E.itemCost(S, b)), btn(`unplan:${i}`, 'Remove', 'plain'));
     if (b.kind !== 'build' || !E.TYPES[b.type].roll) return head;
-    const need = E.rollNeeded(S, b.type), each = E.rollCost(S, b.type);
-    const where = `<div class="pair" role="group" aria-label="Where to build">${[[0, 'In a city'], [1, 'Outside a city']].map(([v, n]) => `<button type="button" class="btn ${!!b.outside === !!v ? 'on' : ''}" aria-pressed="${!!b.outside === !!v}" data-a="where:${i}:${v}">${n}</button>`).join('')}</div>`;
-    const dice = b.outside ? `<div class="dice"><div class="faces" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(n => `<i class="${n <= need ? 'hit' : ''}">${n}</i>`).join('')}</div><p><strong>Roll ${rollText(b.type)} to build.</strong> ${usd(each)} a try, about ${6 / need} tries on average.</p></div>
-      ${row('Tries paid', signed(-E.itemRolls(S, b)), step(`tries:${i}`, b.tries, 1, 99, 'tries'))}${row('Gave up', 'Pay for the rolls only', toggle(`gaveup:${i}`, b.gaveUp, 'Gave up'))}` : '';
+    const need = E.rollNeeded(S, b.type, b.canada), each = E.rollCost(S, b.type, b.canada), tries = b.tries || 1;
+    const where = `<p id="where${i}">Is it in Canada?</p><div class="pair" role="group" aria-labelledby="where${i}">${[[0, 'No, in the US'], [1, 'Yes, in Canada']].map(([v, n]) => `<button type="button" class="btn ${!!b.canada === !!v ? 'on' : ''}" aria-pressed="${!!b.canada === !!v}" data-a="where:${i}:${v}">${n}</button>`).join('')}</div>`;
+    const dice = `<div class="dice"><div class="faces" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(n => `<i class="${n <= need ? 'hit' : ''}">${n}</i>`).join('')}</div><p><strong>Roll ${rollText(b.type, b.canada)} to build.</strong> ${usd(each)} a try, about ${6 / need} tries on average.</p></div>
+      ${row('Tries paid', signed(-E.itemRolls(S, b)), step(`tries:${i}`, tries, 1, 99, 'tries'))}${row('Gave up', 'Pay for the rolls only', toggle(`gaveup:${i}`, b.gaveUp, 'Gave up'))}`;
     return `<div class="cart">${head}<div class="where">${where}</div>${dice}</div>`;
   }
   function comparison(f) {
@@ -164,7 +165,7 @@
     const owned = E.TYPE_KEYS.filter(t => S.groups.some(g => g.type === t));
     const rest = E.TYPE_KEYS.filter(t => !owned.includes(t));
     const count = t => p.builds.filter(b => b.kind === 'build' && b.type === t).length;
-    const newButton = t => buyButton(f, `build:${t}`, `Build ${count(t) ? 'another' : 'one'}`, { kind: 'build', type: t }) + (E.TYPES[t].roll ? `<p class="sub hint">Outside a city: roll ${rollText(t)}, ${usd(E.rollCost(S, t))} a try</p>` : '') + (count(t) ? `<div class="planned"><span>${count(t)} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : '');
+    const newButton = t => buyButton(f, `build:${t}`, `Build ${count(t) ? 'another' : 'one'}`, { kind: 'build', type: t }) + (E.TYPES[t].roll ? `<p class="sub hint">Goes outside a city. Roll ${rollText(t)}, ${usd(E.rollCost(S, t))} a try</p>` : '') + (count(t) ? `<div class="planned"><span>${count(t)} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : '');
     const cards = owned.map(t => {
       const T = E.TYPES[t];
       const groups = S.groups.map((g, i) => {
@@ -230,14 +231,14 @@
   const SHEETS = {
     cash: () => ['Cash on hand', `<p>In thousands. Use this for deals, tariffs and corrections.</p>${field('cash', S.cash, 'Cash in thousands')}${quick('cash', [-10, -5, 5, 10])}`],
     res: r => [E.RES_NAME[r], `<p>Correct what you hold now, for trades or lost goods.</p>${field(`res:${r}`, S.res[r], E.RES_NAME[r])}${quick(`res:${r}`, [-5, -3, 3, 5])}`],
-    buy: () => ['Extra resources', `<p>Bought after you sell, to keep for later. Materials for buildings are bought for you, so you don't need to add them here.</p><div class="card">${E.SELLABLE.map(r => { const l = E.buyLimit(S, r), used = E.forecast(S).auto[r] + (r === 'coal' ? S.plan.earlyCoal : 0); return row(E.RES_NAME[r], `${usd(E.buyPrice(S, r))} each${l === Infinity ? '' : `, cities sell ${l}`}`, step(`buy:${r}`, S.plan.extra[r], 0, Math.max(0, l - used), low(r))); }).join('')}</div><p class="sub">Each major city sells 5 steel and 5 refined oil. Each minor city sells 3 wood and 3 coal.</p>`],
+    buy: () => ['Extra resources', `<p>Bought after you sell, to keep for later. Materials for buildings are bought for you, so you don't need to add them here.</p><div class="card">${E.SELLABLE.map(r => { const l = E.buyLimit(S, r), used = E.forecast(S).auto[r] + (r === 'coal' ? S.plan.earlyCoal : 0); return row(E.RES_NAME[r], `${usd(E.buyPrice(S, r))} each, cities sell ${l}`, step(`buy:${r}`, S.plan.extra[r], 0, Math.max(0, l - used), low(r))); }).join('')}</div><p class="sub">Each major city sells 5 steel and 5 refined oil. Each minor city sells 3 wood and 3 coal.</p>`],
     prices: () => ['Sell prices', `<p>Set the market price on the board. Your bonuses are added for you.</p><div class="card">${E.SELLABLE.map(r => {
       const m = E.priceSet(S)[r], y = E.sellPrice(S, r), [lo, hi] = E.PRICE_TRACK[r];
       return row(E.RES_NAME[r], `${usd(lo)} to ${usd(hi)}${y > m ? `. You get ${usd(y)}` : ''}`, `<div class="step"><button type="button" data-a="market:${r}:-1" aria-label="Lower ${low(r)} price" ${m <= lo ? 'disabled' : ''}>−</button><output>${usd(m)}</output><button type="button" data-a="market:${r}:1" aria-label="Raise ${low(r)} price" ${m >= hi ? 'disabled' : ''}>+</button></div>`);
     }).join('')}</div><p class="sub">Each major city buys up to 10 steel and 10 refined oil. Each minor city buys up to ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} wood and ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} coal.</p>`],
     new: t => {
       const T = E.TYPES[t];
-      return [T.plural, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span class="right">${i ? costText(E.upgradeCost(S, t, i)) : costText(E.buildCost(S, t))}<br>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}${T.roll ? `<div class="led"><span>Outside a city</span><span class="right">Roll ${rollText(t)}<br>${usd(E.rollCost(S, t))} a try, plus the building</span></div>` : ''}</div>
+      return [T.plural, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span class="right">${i ? costText(E.upgradeCost(S, t, i)) : costText(E.buildCost(S, t))}<br>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}${T.roll ? `<div class="led"><span>Built outside a city</span><span class="right">Roll ${rollText(t)}<br>${usd(E.rollCost(S, t))} a try, plus the building</span></div>` : ''}</div>
         <div class="card">${row('Already own one?', 'Add it without paying', btn(`addfree:${t}`, 'Add free'))}</div>`];
     },
     group: i => {
@@ -254,8 +255,8 @@
       <div class="card">${led('Cash now', S.cash, 'cash')}${led('Profit', f.profit)}${f.deposits ? led('Deposits returned', f.deposits) : ''}${f.spend ? led('Buying', -f.spend) : ''}${f.invest ? led('New bank deposits', -f.invest) : ''}${f.tradeNet ? led('Shares', f.tradeNet) : ''}${led('Cash after turn', f.cash, 'cash')}</div>
       <div class="card"><div class="led t"><span>Coal used</span><span>${f.coalUse}</span></div>${E.RES.filter(r => f.made[r]).map(r => `<div class="led"><span>${E.RES_NAME[r]} made</span><span>${f.made[r]}</span></div>`).join('')}</div>`],
     events: () => {
-      const list = fn => `<div class="card">${Object.keys(E.EVENTS).filter(k => fn(E.EVENTS[k])).map(k => `<button type="button" class="pick" data-a="play:${k}"><strong>${E.EVENTS[k].name}</strong><small>${k === 'kern' ? `${E.EVENTS[k].text} You owe ${usd(E.kernFine(S))}.` : E.EVENTS[k].text}</small></button>`).join('')}</div>`;
-      return ['Play an event card', `<h3>Lasts several rounds</h3>${list(d => d.rounds)}<h3>Happens once</h3>${list(d => !d.rounds)}<p class="sub">For cards that remove track, buildings or goods, use Edit on what you lost.</p>`];
+      const list = fn => `<div class="card">${Object.keys(E.EVENTS).filter(k => fn(E.EVENTS[k])).map(k => `<button type="button" class="pick" data-a="play:${k}" data-find="${`${E.EVENTS[k].name} ${E.EVENTS[k].text}`.toLowerCase()}"><strong>${E.EVENTS[k].name}</strong><small>${k === 'kern' ? `${E.EVENTS[k].text} You owe ${usd(E.kernFine(S))}.` : E.EVENTS[k].text}</small></button>`).join('')}</div>`;
+      return ['Play an event card', `<input type="search" id="find" placeholder="Search cards" aria-label="Search event cards" autocomplete="off" enterkeyhint="search"><div class="found"><h3>Lasts several rounds</h3>${list(d => d.rounds)}</div><div class="found"><h3>Happens once</h3>${list(d => !d.rounds)}</div><p class="empty" id="nofind" role="status" hidden>No card matches. Try another word.</p><p class="sub">For cards that remove track, buildings or goods, use Edit on what you lost.</p>`];
     },
     choose: id => [E.EVENTS[id].name, `<p>${E.EVENTS[id].pick === 'company' ? 'Which company?' : 'Which industry?'}</p><div class="card">${(E.EVENTS[id].pick === 'company' ? E.COMPANIES : E.TYPE_KEYS).map(p => `<button type="button" class="pick" data-a="play:${id}:${p}"><strong>${cap(pickName(p))}</strong></button>`).join('')}</div>`],
     menu: () => ['Game', `${S.log.length ? `<h3>Past turns</h3><div class="card">${S.log.map(l => `<div class="led"><span>Turn ${l.turn}</span><span><span class="${l.profit < 0 ? 'loss' : 'gain'}">${signed(l.profit)}</span>, ended with ${usd(l.cash)}</span></div>`).join('')}</div>` : '<p>Finished turns will be listed here.</p>'}
@@ -301,6 +302,7 @@
     const c = sheet && SHEETS[sheet[0]](sheet[1], f || E.forecast(S));
     if (!c) { sheet = null; if (d.open) d.close(); return; }
     const top = d.scrollTop;
+    d.classList.toggle('tall', sheet[0] === 'events');
     d.innerHTML = `<div class="sh"><h2 id="sheet-title">${c[0]}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon('close')}</button></div><div class="sb">${c[1]}</div>`;
     if (!d.open) { d.showModal(); d.scrollTop = 0; } else d.scrollTop = top;
   }
@@ -326,9 +328,9 @@
     bonus(r) { change(s => { s.plan.bonus = s.plan.bonus === r ? null : r; }); },
     buy(r, n) { change(s => { s.plan.extra[r] = Math.max(0, s.plan.extra[r] + +n); }); },
     coal(n) { change(s => { s.plan.earlyCoal = Math.max(0, s.plan.earlyCoal + +n); }); },
-    city(k, n) { change(s => { if (!E.citiesSet(s)) s.cities = { major: 0, minor: 0 }; s.cities[k] += +n; }); },
-    where(i, v) { change(s => { const b = s.plan.builds[i]; b.outside = v === '1'; b.tries = b.tries || 1; b.gaveUp = false; }); },
-    tries(i, n) { change(s => { s.plan.builds[i].tries = Math.max(1, s.plan.builds[i].tries + +n); }); },
+    city(k, n) { change(s => { s.cities[k] += +n; }); },
+    where(i, v) { change(s => { const b = s.plan.builds[i]; b.canada = v === '1'; }); },
+    tries(i, n) { change(s => { s.plan.builds[i].tries = Math.max(1, (s.plan.builds[i].tries || 1) + +n); }); },
     gaveup(i) { change(s => { s.plan.builds[i].gaveUp = !s.plan.builds[i].gaveUp; }); },
     run(i, n) { change(s => { s.groups[i].run += +n; }); },
     sell(r, n) { const f = E.forecast(S); change(s => { s.sell[r] = Math.max(0, f.sold[r] + +n); }); },
@@ -401,6 +403,19 @@
     if (b.closest('#toast')) $('toast').innerHTML = '';
     A[fn](...args);
   });
+  // Event card search: every typed word must appear in the card's name or text
+  document.addEventListener('input', e => {
+    if (e.target.id !== 'find') return;
+    const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    document.querySelectorAll('.found').forEach(group => {
+      let shown = false;
+      group.querySelectorAll('.pick').forEach(p => { p.hidden = !words.every(w => p.dataset.find.includes(w)); shown = shown || !p.hidden; });
+      group.hidden = !shown; any = any || shown;
+    });
+    $('nofind').hidden = any;
+    $('sheet').scrollTop = 0;
+  });
   // Typed amounts
   document.addEventListener('change', e => {
     const k = e.target.dataset.c; if (!k) return;
@@ -412,7 +427,7 @@
     });
   });
   document.addEventListener('focusin', e => { if (e.target.dataset.c) e.target.select(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.c) { e.preventDefault(); e.target.blur(); if (sheet) close(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'find') e.target.blur(); if (e.key === 'Enter' && e.target.dataset.c) { e.preventDefault(); e.target.blur(); if (sheet) close(); } });
   $('sheet').addEventListener('close', () => { sheet = null; });
 
   load(); render();

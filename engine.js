@@ -83,12 +83,12 @@
   function newGame(character, ohio) {
     const c = CHARACTERS[character], o = ohio ? 1 : 0;
     const s = {
-      v: 3, character, ohio: !!ohio, turn: 1, cash: c.cash,
+      v: 4, character, ohio: !!ohio, turn: 1, cash: c.cash,
       res: { wood: c.wood, coal: c.coal, iron: 0, steel: 0, crude: 0, oil: 0 },
       groups: [], tracks: c.tracks[o],
       banks: [], stocks: {}, prices: priceEnd(0), events: [],
       monopoly: { wood: false, coal: false, steel: false, oil: false }, power: false,
-      cities: { major: null, minor: null },
+      cities: { major: 0, minor: 0 },
       plan: emptyPlan(), sell: { wood: 0, coal: 0, steel: 'all', oil: 'all' }, log: [],
     };
     COMPANIES.forEach(k => { s.stocks[k] = { shares: 0, step: 0 }; });
@@ -161,7 +161,8 @@
     const c = CHARACTERS[s.character];
     return priceSet(s)[r] + ((c.bonus && c.bonus[r]) || 0) + (s.monopoly[r] ? MONOPOLY[r] : 0);
   }
-  const buyPrice = (s, r) => priceSet(s)[r] + 1;
+  /** Cities sell at the market price, before any bonus of yours. */
+  const buyPrice = (s, r) => priceSet(s)[r];
 
   const buildCost = (s, type) => type === 'track' ? { ...TRACK_COST } : type === 'bank' ? { cash: BANK.build } : { ...TYPES[type].build[depressed(s)] };
   const upgradeCost = (s, type, level) => {
@@ -169,10 +170,11 @@
     if (type === 'bank') return { cash: BANK.up[level - 1] - (s.character === 'morgan' ? 10 : 0) };
     return { ...TYPES[type].up[depressed(s)][level - 1] };
   };
-  const rollCost = (s, type) => TYPES[type].roll + (active(s, 'pureFood') ? 1 : 0);
-  /** Highest die roll that succeeds outside a city. */
-  const rollNeeded = (s, type) => (active(s, 'pureFood') ? 1 : TYPES[type].roll === 1 ? 3 : 2);
-  const itemRolls = (s, b) => (b.kind === 'build' && b.outside ? b.tries * rollCost(s, b.type) : 0);
+  // Lumberyards, mines and oil fields always go outside a city and need a die roll. Pure Food skips Canada.
+  const rollCost = (s, type, canada) => TYPES[type].roll + (active(s, 'pureFood') && !canada ? 1 : 0);
+  /** Highest die roll that succeeds. */
+  const rollNeeded = (s, type, canada) => (active(s, 'pureFood') && !canada ? 1 : TYPES[type].roll === 1 ? 3 : 2);
+  const itemRolls = (s, b) => (b.kind === 'build' && TYPES[b.type].roll ? (b.tries || 1) * rollCost(s, b.type, b.canada) : 0);
   /** Price of a planned item, without its dice rolls. */
   function itemCost(s, b) {
     if (b.gaveUp) return {};
@@ -184,13 +186,11 @@
   const bankReturn = n => Math.ceil(n * BANK.percent / 100);
   const bankPayout = b => bankReturn(b.deposit);
 
-  // What connected cities trade in one turn. No limit applies until the player enters their cities.
-  const citiesSet = s => s.cities.major !== null;
-  const cityCount = (s, r) => (!citiesSet(s) ? Infinity : r === 'steel' || r === 'oil' ? s.cities.major : s.cities.minor);
+  // What connected cities trade in one turn
+  const cityCount = (s, r) => (r === 'steel' || r === 'oil' ? s.cities.major : s.cities.minor);
   const minorBuys = s => (s.character === 'weyerhaeuser' || s.character === 'carter' ? 8 : 3);
-  const times = (n, each) => (n === Infinity ? Infinity : n * each);
-  const sellLimit = (s, r) => times(cityCount(s, r), r === 'steel' || r === 'oil' ? 10 : minorBuys(s));
-  const buyLimit = (s, r) => times(cityCount(s, r), r === 'steel' || r === 'oil' ? 5 : 3);
+  const sellLimit = (s, r) => cityCount(s, r) * (r === 'steel' || r === 'oil' ? 10 : minorBuys(s));
+  const buyLimit = (s, r) => cityCount(s, r) * (r === 'steel' || r === 'oil' ? 5 : 3);
 
   const maxStep = s => (s.ohio ? 3 : 7);
   const maxShares = s => (s.ohio ? 4 : 8);
@@ -325,7 +325,7 @@
     s.banks = bankSlots(s).map(b => ({ level: b.level, deposit: b.invest, invest: b.invest }));
     p.builds.forEach(b => {
       if (b.kind === 'upgrade' && removeBuilding(s, b)) addBuildings(s, { ...b, level: b.level + 1 }, 1);
-      if (b.kind === 'build' && !b.gaveUp) addBuildings(s, { type: b.type, level: 1 }, 1);
+      if (b.kind === 'build' && !b.gaveUp) addBuildings(s, { type: b.type, level: 1, canada: b.canada }, 1);
       if (b.kind === 'track') s.tracks++;
     });
     COMPANIES.forEach(k => {
@@ -418,7 +418,7 @@
     s.groups.forEach(g => { g.run = clamp(g.run, 0, g.count); left.set(g, g.count); });
     s.tracks = clamp(s.tracks, 0, trackCap(s));
     let room = trackCap(s) - s.tracks;
-    ['major', 'minor'].forEach(k => { if (s.cities[k] !== null) s.cities[k] = clamp(s.cities[k], 0, 20); });
+    ['major', 'minor'].forEach(k => { s.cities[k] = clamp(s.cities[k], 0, 20); });
     p.builds = p.builds.filter(b => {
       if (b.kind === 'upgrade') { const g = findGroup(s, b), n = g ? left.get(g) : 0; if (n < 1 || b.level > 2) return false; left.set(g, n - 1); }
       if (b.kind === 'bankup' && (!s.banks[b.i] || s.banks[b.i].level > 2)) return false;
@@ -449,12 +449,17 @@
       p.earlyCoal = p.buy.coal; p.extra = { ...p.buy, coal: 0 };
       delete p.buy; delete p.rolls;
     }
+    if (s.v === 3) {
+      s.v = 4;
+      ['major', 'minor'].forEach(k => { s.cities[k] = s.cities[k] || 0; });
+      s.plan.builds.forEach(b => { delete b.outside; });
+    }
     return s;
   }
 
   const api = { RES, SELLABLE, RES_NAME, TYPES, TYPE_KEYS, BANK, COMPANIES, SHARE_PRICE, DIVIDEND, CHARACTERS, EVENTS, MONOPOLY,
     clone, clamp, newGame, emptyPlan, sameGroup, findGroup, addBuildings, removeBuilding, moveBuilding, active, runCash, outputOf,
-    migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, rollNeeded, itemRolls, itemCost, citiesSet, minorBuys, sellLimit, buyLimit, compare, normalTurn, bankReturn, bankPayout, bankSlots,
+    migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, rollNeeded, itemRolls, itemCost, minorBuys, sellLimit, buyLimit, compare, normalTurn, bankReturn, bankPayout, bankSlots,
     maxStep, maxShares, trackCap, tradeCash, forecast, endTurn, playEvent, kernFine, normalize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

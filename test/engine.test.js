@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const E = require('../engine.js');
-const blank = () => { const s = E.newGame('none', false); s.cash = 100; return s; };
+const blank = () => { const s = E.newGame('none', false); s.cash = 100; s.cities = { major: 5, minor: 10 }; return s; };
+const play = (...a) => { const s = E.newGame(...a); s.cities = { major: 5, minor: 10 }; return s; };
 
 test('character setups, full and Ohio', () => {
   const r = E.newGame('rockefeller', false);
@@ -13,7 +14,7 @@ test('character setups, full and Ohio', () => {
 });
 
 test('Weyerhaeuser first turn: 4 yards, wood at $3k + $1k', () => {
-  const s = E.newGame('weyerhaeuser', false); s.sell.wood = 'all';
+  const s = play('weyerhaeuser', false); s.sell.wood = 'all';
   const f = E.forecast(s);
   assert.equal(f.runCost, 4); assert.equal(f.made.wood, 8); assert.equal(f.sales, 13 * 4);
   assert.equal(f.profit, 48); assert.equal(f.cash, 78); assert.equal(f.res.coal, 7);
@@ -25,7 +26,7 @@ test('railroads cost nothing to use', () => {
 });
 
 test('factories turn 1 ore into 1 steel, including ore mined this turn', () => {
-  const s = E.newGame('carnegie', false);
+  const s = play('carnegie', false);
   let f = E.forecast(s);
   assert.equal(f.made.iron, 4); assert.equal(f.made.steel, 4); assert.equal(f.res.iron, 0);
   assert.equal(f.sales, 24); assert.equal(f.profit, 20);
@@ -74,7 +75,7 @@ test('Depression swaps prices and build costs, then expires', () => {
 
 test('monopoly and character bonuses add; buying uses the market price', () => {
   const s = E.newGame('rockefeller', false); s.monopoly.oil = true;
-  assert.equal(E.sellPrice(s, 'oil'), 10); assert.equal(E.buyPrice(s, 'oil'), 5);
+  assert.equal(E.sellPrice(s, 'oil'), 10); assert.equal(E.buyPrice(s, 'oil'), 4);
 });
 
 test('price cards stay on the track; War uses the maximums, then prices return', () => {
@@ -115,16 +116,16 @@ test('sales pay for buildings, and All keeps the materials they need', () => {
   assert.deepEqual(s.groups.map(g => [g.level, g.count]), [[1, 1], [2, 1]]); assert.equal(s.cash, 4); assert.equal(s.res.steel, 0);
 });
 
-test('missing materials are bought at market price + $1k', () => {
+test('missing materials are bought at the market price', () => {
   const s = blank(); s.res.wood = 1; s.plan.builds.push({ kind: 'build', type: 'steel' }, { kind: 'build', type: 'iron' });
   const f = E.forecast(s);
-  assert.equal(f.auto.wood, 3); assert.equal(f.autoCost, 12); assert.equal(f.cash, 100 - 10 - 12); assert.equal(f.res.wood, 0);
-  s.plan.extra.wood = 1; assert.equal(E.forecast(s).auto.wood, 2); assert.equal(E.forecast(s).cash, 78);
+  assert.equal(f.auto.wood, 3); assert.equal(f.autoCost, 9); assert.equal(f.cash, 100 - 10 - 2 - 9); assert.equal(f.res.wood, 0);
+  s.plan.extra.wood = 1; assert.equal(E.forecast(s).auto.wood, 2); assert.equal(E.forecast(s).cash, 79);
 });
 
 test('cities cap selling and buying', () => {
   const s = blank(); s.res.steel = 25; s.res.wood = 5; s.sell.wood = 'all';
-  assert.equal(E.forecast(s).sold.steel, 25);
+  s.cities = { major: 0, minor: 0 }; assert.equal(E.forecast(s).sales, 0);
   s.cities = { major: 2, minor: 1 };
   let f = E.forecast(s); assert.equal(f.sold.steel, 20); assert.equal(f.sold.wood, 3); assert.equal(f.res.steel, 5);
   s.character = 'weyerhaeuser'; assert.equal(E.forecast(s).sold.wood, 5);
@@ -133,19 +134,22 @@ test('cities cap selling and buying', () => {
 });
 
 test('rolls outside a city: pay every try, plus the building if it succeeds', () => {
-  const s = blank(); const b = { kind: 'build', type: 'lumber', outside: true, tries: 2 }; s.plan.builds.push(b);
+  const s = blank(); const b = { kind: 'build', type: 'lumber', tries: 2 }; s.plan.builds.push(b);
   assert.equal(E.forecast(s).cash, 95); assert.equal(E.rollNeeded(s, 'lumber'), 3); assert.equal(E.rollNeeded(s, 'field'), 2);
   b.gaveUp = true; assert.equal(E.forecast(s).cash, 98); assert.equal(E.endTurn(s).groups.length, 0);
   E.playEvent(s, 'pureFood'); assert.equal(E.rollNeeded(s, 'lumber'), 1); assert.equal(E.rollCost(s, 'lumber'), 2);
+  assert.equal(E.rollNeeded(s, 'lumber', true), 3); assert.equal(E.rollCost(s, 'lumber', true), 1);
+  b.gaveUp = false; b.canada = true; const n = E.endTurn(s); assert.equal(n.cash, 95); assert.equal(n.groups[0].canada, true);
+  s.plan.builds = [{ kind: 'build', type: 'steel' }]; assert.equal(E.forecast(s).rollTotal, 0);
 });
 
 test('comparison uses a regular turn, not stock on hand', () => {
-  const s = E.newGame('carnegie', false); s.cash = 100; s.res.steel = 50;
+  const s = play('carnegie', false); s.cash = 100; s.res.steel = 50;
   let c = E.compare(s, E.forecast(s));
-  assert.equal(c.now.profit, 24 - 4 - 8); assert.equal(c.gain, 0); assert.equal(c.turns, null);
+  assert.equal(c.now.profit, 24 - 4 - 6); assert.equal(c.gain, 0); assert.equal(c.turns, null);
   s.plan.builds.push({ kind: 'build', type: 'coal' });
   c = E.compare(s, E.forecast(s));
-  assert.equal(c.after.profit, 24 - 6); assert.equal(c.gain, 6); assert.equal(c.cost, 2 + 3); assert.equal(c.turns, 1);
+  assert.equal(c.after.profit, 24 - 6); assert.equal(c.gain, 4); assert.equal(c.cost, 2 + 1 + 3); assert.equal(c.turns, 2);
 });
 
 test('comparison: idle factories cost nothing, city limits leave goods unsold', () => {
@@ -167,7 +171,8 @@ test('a game saved by version 1 carries over', () => {
   s.events = [{ id: 'generalRail', rounds: 1 }, { id: 'marketCrash', rounds: 2 }, { id: 'strike', pick: 'rail', rounds: 1 }, { id: 'national', rounds: 2 }];
   E.normalize(E.migrate(s));
   assert.equal(s.tracks, 6); assert.deepEqual(s.events.map(e => e.id), ['national']); assert.deepEqual(s.prices, { wood: 3, coal: 3, steel: 4, oil: 7 });
-  assert.equal(s.v, 3); assert.equal(s.plan.earlyCoal, 2); assert.equal(s.plan.extra.steel, 1); assert.equal(E.forecast(s).coalCost, 8);
+  assert.equal(s.v, 4); assert.equal(s.plan.earlyCoal, 2); assert.equal(s.plan.extra.steel, 1); assert.equal(E.forecast(s).coalCost, 6);
+  assert.deepEqual(s.cities, { major: 0, minor: 0 });
 });
 
 test('Kern fine counts mines, fields and factories outside Canada', () => {
