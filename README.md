@@ -14,9 +14,11 @@ Static files with no build step. Host the folder anywhere (GitHub Pages works) a
 ## How the rules were read
 - Running cost is the same at every building level.
 - 1 ore makes 1 steel, 1 crude makes 1 refined oil.
-- Costs are paid before output arrives, so coal and ore produced this turn can't be used until next turn. The ore part can be switched in the game menu.
-- Bank deposits pay out at the start of the next turn.
-- Each share bought or sold moves that company's price one step. This can be switched off in the game menu.
+- Ore and crude can be used the turn they are produced. Coal can't: running costs are paid before output arrives.
+- Railroads cost money to build but nothing to use, so railroad strikes have no effect.
+- Banks always return 1.25x rounded up, whatever cards are in play, at the start of the next turn.
+- Each share bought or sold moves that company's price one step.
+- Sell prices start at the bottom of their track: wood and coal $3k to $6k, steel and refined oil $4k to $11k, in $1k steps. Depression puts them at the bottom and War at the top; earlier prices return afterwards.
+- Character cards follow the front of the print sheet. Ohio mode halves the 4 free buildings to 2.
 - Where the rules show "A => B", B is used.
-- One step on the steel or refined oil price track is $1k.
 - Card rounds count down when you end your own turn.
