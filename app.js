@@ -23,11 +23,11 @@
   const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
   // ---- State -------------------------------------------------------------
-  let S = null, undo = [], lastTurn = null, tab = 'turn', sheet = null, toastTimer, setupOhio = false;
+  let S = null, undo = [], lastTurn = null, tab = 'turn', sheet = null, draft = null, toastTimer, setupOhio = false;
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY));
-      if (d && d.S && d.S.v <= 4) {
+      if (d && d.S && d.S.v <= 5) {
         S = E.normalize(E.migrate(d.S));
         undo = (d.undo || []).map(E.migrate);
         lastTurn = d.lastTurn ? E.migrate(d.lastTurn) : null;
@@ -63,7 +63,7 @@
   const led = (label, n, total) => `<div class="led ${total ? 't' : ''}"><span>${label}</span><span class="${n > 0 ? 'gain' : n < 0 ? 'loss' : ''}">${total === 'cash' ? usd(n) : signed(n)}</span></div>`;
   const dots = n => `<span class="lv" aria-hidden="true">${[1, 2, 3].map(i => `<i class="${i <= n ? 'f' : ''}"></i>`).join('')}</span>`;
   const notes = (f, steps) => f.blocks.filter(b => steps.includes(b.step)).map(b => `<p class="note bad">${b.text}.</p>`).join('') + f.warnings.filter(b => steps.includes(b.step)).map(b => `<p class="note">${b.text}.</p>`).join('');
-  const tags = g => [g.canada && 'Canada', g.power && 'your states'].filter(Boolean).join(', ');
+  const tags = g => [g.cut && 'cut off', g.canada && 'Canada', g.power && 'your states'].filter(Boolean).join(', ');
   const gname = g => `Level ${g.level}${tags(g) ? ` (${tags(g)})` : ''}`;
   const section = (title, side, body) => `<section><header><h2>${title}</h2><span>${side || ''}</span></header>${body}</section>`;
 
@@ -86,10 +86,15 @@
 
     const prod = S.groups.map((g, i) => {
       const T = E.TYPES[g.type], out = g.run * E.outputOf(S, g.type, g.level, g), c = { cash: g.run * E.runCash(S, g.type, g), coal: g.run * (T.run.coal || 0) };
-      const sub = g.run ? `${T.uses ? `Up to ${out}` : `+${out}`} ${low(T.makes)}, costs ${costText(c)}` : 'Not running';
-      return row(`${g.count === 1 ? T.name : T.plural} ${dots(g.level)}`, `${tags(g) ? cap(tags(g)) + '. ' : ''}${sub}`, step(`run:${i}`, `${g.run}<small>/${g.count}</small>`, 0, g.count, `${T.plural} level ${g.level} running`));
+      const sub = g.cut ? (T.uses ? `No ${low(T.uses)} can reach it` : g.run ? `Up to ${out} ${low(T.makes)}, stuck there, costs ${costText(c)}` : 'Not running') : g.run ? `${T.uses ? `Up to ${out}` : `+${out}`} ${low(T.makes)}, costs ${costText(c)}` : 'Not running';
+      return row(`${g.count === 1 ? T.name : T.plural} ${dots(g.level)}`, `${tags(g) ? cap(tags(g)) + '. ' : ''}${sub}`, step(`run:${i}`, `${g.run}<small>/${g.count}</small>`, 0, g.cut && T.uses ? 0 : g.count, `${T.plural} level ${g.level} running`));
     }).join('');
-    const cities = `<div class="card">${[['major', 'Major cities', 'Each buys 10 steel and 10 refined oil'], ['minor', 'Minor cities', `Each buys ${E.minorBuys(S)} wood and ${E.minorBuys(S)} coal`]].map(([k, n, t]) => row(n, t, step(`city:${k}`, S.cities[k], 0, 20, n.toLowerCase()))).join('')}</div>`;
+    const cities = `<div class="card">${[['major', 'Major cities', 'Each buys 10 steel and 10 refined oil'], ['minor', 'Minor cities', `Each buys ${E.minorBuys(S)} wood and ${E.minorBuys(S)} coal`]].map(([k, n, t]) => row(n, S.cities[k] > E.reachable(S, k) ? `${S.cities[k] - E.reachable(S, k)} cut off, ${E.reachable(S, k)} you can reach` : t, step(`city:${k}`, S.cities[k], 0, 20, n.toLowerCase()))).join('')}</div>`;
+    const cuts = `<div class="card">${S.cuts.map(c => {
+      const pile = E.RES.filter(r => f.stuck[c.id][r]).map(r => `${f.stuck[c.id][r]} ${low(r)}`).join(', ');
+      return `<div class="group"><div class="head"><div><strong>${cap(cutList(c)) || 'Goods only'}</strong><span class="sub">${pile ? `Stuck after this turn: ${pile}` : 'No goods stuck'}</span></div></div>
+        <div class="row" style="padding:8px 0 0"><div>${c.rounds ? 'Rounds left' : 'Until you reconnect it'}</div>${btn(`reconnect:${c.id}`, 'Reconnect')}${c.rounds ? step(`cutrounds:${c.id}`, c.rounds, 1, 9, 'rounds cut off') : ''}</div></div>`;
+    }).join('')}${row(S.cuts.length ? 'Another line cut off?' : 'Is a line cut off?', 'By derailing, bandits, storms or a trade ban', btn('newcut:0', 'Set up'))}</div>`;
 
     const sell = E.SELLABLE.map(r => {
       const have = Math.max(0, f.have[r]), limit = E.sellLimit(S, r), most = Math.min(have, limit), isAll = S.sell[r] === 'all';
@@ -107,10 +112,14 @@
       section('Start of turn', '', notes(f, ['start']) + start) +
       section('Production', f.runCost ? costText({ cash: f.runCost, coal: f.coalUse }) : '', notes(f, ['produce']) + `<div class="card">${prod || '<p class="empty">No buildings yet. Add them on the Buy tab.</p>'}</div>`) +
       section('Connected cities', '', (S.cities.major + S.cities.minor ? '' : '<p class="note">Add the cities you are connected to. You can only sell and buy through them.</p>') + cities) +
+      section('Cut-off railroads', '', cuts) +
       section('Sell', f.sales ? signed(f.sales) : '', notes(f, ['sell']) + `<div class="card">${sell}${extra}${row('Sell prices', 'Update when the market moves', btn('open:prices', 'Change'))}</div>`) +
       section('Buy', f.spend ? signed(-f.spend) : '', notes(f, ['buy']) + `<div class="card">${row(p.builds.length ? `${p.builds.length} planned` : 'Nothing planned', `${usd(f.cashToSpend)} to spend after selling`, btn('tab:build', 'Open'))}</div>`) +
       section('Invest', '', notes(f, ['invest']) + `<div class="card">${inv}${row('Banks and shares', '', btn('tab:money', 'Open'))}</div>`);
   }
+  /** "2 iron mines, 1 major city" for everything behind a cut. */
+  const cutList = c => [...S.groups.filter(g => g.cut === c.id).map(g => `${g.count} ${(g.count > 1 ? E.TYPES[g.type].plural : E.TYPES[g.type].name).toLowerCase()}`),
+    ...['major', 'minor'].filter(k => c[k]).map(k => `${c[k]} ${k} ${c[k] > 1 ? 'cities' : 'city'}`)].join(', ');
   function buildName(b) {
     if (b.kind === 'upgrade') return `${E.TYPES[b.type].name} to level ${b.level + 1}`;
     if (b.kind === 'build') return `New ${E.TYPES[b.type].name.toLowerCase()}`;
@@ -151,7 +160,7 @@
     const verdict = c.gain > 0 ? `<span class="gain">${signed(c.gain)} a turn.</span>${c.turns ? ` Pays for itself in ${c.turns} turn${c.turns > 1 ? 's' : ''}.` : ''}` : c.gain < 0 ? `<span class="loss">${signed(c.gain)} a turn.</span> This plan lowers your regular profit.` : S.plan.builds.length ? 'This plan does not change your regular profit.' : 'Add something below to see the difference.';
     return `<div class="card"><table class="cmp"><thead><tr><td></td><th scope="col">Now</th><th scope="col">After buying</th></tr></thead><tbody>${line('Sales', 'sales')}${line('Running costs', 'running', -1)}${line('Coal bought', 'coalCost', -1)}${line('Dividends', 'dividends')}${line('Bank profit', 'bank')}
       <tr class="t"><th scope="row">Profit</th><td>${signed(a.profit)}</td><td class="${c.gain > 0 ? 'gain' : c.gain < 0 ? 'loss' : ''}">${signed(b.profit)}</td></tr></tbody></table><p class="verdict">${verdict}${left ? ` ${left} would go unsold each turn, so connect more cities.` : ''}</p></div>
-      <p class="under">A regular turn sells what it makes and buys any coal it lacks. Goods you already hold are not counted${S.events.length ? '. Event cards in play are' : ''}.</p>`;
+      <p class="under">A regular turn sells what it makes and buys any coal it lacks. Goods you already hold are not counted${S.events.length ? '. Event cards in play are' : ''}${S.cuts.length ? '. Cut-off buildings count as idle' : ''}.</p>`;
   }
   function viewBuild(f) {
     const p = S.plan;
@@ -165,7 +174,7 @@
     const owned = E.TYPE_KEYS.filter(t => S.groups.some(g => g.type === t));
     const rest = E.TYPE_KEYS.filter(t => !owned.includes(t));
     const count = t => p.builds.filter(b => b.kind === 'build' && b.type === t).length;
-    const newButton = t => buyButton(f, `build:${t}`, `Build ${count(t) ? 'another' : 'one'}`, { kind: 'build', type: t }) + (E.TYPES[t].roll ? `<p class="sub hint">Goes outside a city. Roll ${rollText(t)}, ${usd(E.rollCost(S, t))} a try</p>` : '') + (count(t) ? `<div class="planned"><span>${count(t)} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : '');
+    const newButton = t => buyButton(f, `build:${t}`, `Build ${count(t) ? 'another' : 'one'}`, { kind: 'build', type: t }) + (E.TYPES[t].roll ? `<p class="sub hint">Goes outside a city. Roll ${rollText(t)}, ${usd(E.rollCost(S, t))} a try</p>` : '<p class="sub hint">Goes inside a city. No roll needed</p>') + (count(t) ? `<div class="planned"><span>${count(t)} new planned</span>${btn(`unbuild:${t}`, 'Undo one', 'plain')}</div>` : '');
     const cards = owned.map(t => {
       const T = E.TYPES[t];
       const groups = S.groups.map((g, i) => {
@@ -174,7 +183,7 @@
         const gain = up ? E.outputOf(S, t, g.level + 1, g) - E.outputOf(S, t, g.level, g) : 0;
         return `<div class="group"><div class="head"><div><strong>${g.count} × ${dots(g.level)}${gname(g)}</strong></div>${btn(`open:group:${i}`, 'Edit', 'plain')}</div>
           <div class="facts"><div>${E.outputOf(S, t, g.level, g)} ${low(T.makes)}<small>makes each</small></div><div>${costText({ cash: E.runCash(S, t, g), coal: T.run.coal })}<small>to run each</small></div><div>${T.store[g.level - 1]}<small>storage each</small></div></div>
-          ${up ? buyButton(f, `upgrade:${i}`, `Upgrade one: +${gain} ${low(T.makes)} a turn`, { kind: 'upgrade', type: t, level: g.level, canada: g.canada, power: g.power }, planned >= g.count) : '<p class="sub">Top level</p>'}
+          ${up ? buyButton(f, `upgrade:${i}`, `Upgrade one: +${gain} ${low(T.makes)} a turn`, { kind: 'upgrade', type: t, level: g.level, canada: g.canada, power: g.power, cut: g.cut }, planned >= g.count) : '<p class="sub">Top level</p>'}
           ${planned ? `<div class="planned"><span>${planned} upgrade${planned > 1 ? 's' : ''} planned</span>${btn(`unupgrade:${i}`, 'Undo one', 'plain')}</div>` : ''}</div>`;
       }).join('');
       return `<div class="card"><div class="type">${icon(T.makes)}<h3>${T.plural}</h3>${btn(`open:new:${t}`, 'Info', 'plain')}</div>${groups}<div class="group">${newButton(t)}</div></div>`;
@@ -207,7 +216,7 @@
     }).join('');
     const note = notes(f, ['invest', 'buy']);
     return (note ? `<section>${note}</section>` : '') +
-      section('Banks', `Return ${E.BANK.percent / 100}x next turn, rounded up`, `<div class="card">${banks}<div class="group">${buyButton(f, 'buybank', 'Build a bank', { kind: 'bank', invest: 0 })}</div></div>`) +
+      section('Banks', `Return ${E.BANK.percent / 100}x next turn, rounded up`, `<div class="card">${banks}<div class="group">${buyButton(f, 'buybank', 'Build a bank', { kind: 'bank', invest: 0 })}<p class="sub hint">Goes inside a city. Each city holds one bank</p></div></div>`) +
       section('Shares', `Up to ${E.maxShares(S)} per company`, `<div class="card">${shares}</div>`);
   }
 
@@ -238,14 +247,14 @@
     }).join('')}</div><p class="sub">Each major city buys up to 10 steel and 10 refined oil. Each minor city buys up to ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} wood and ${['weyerhaeuser', 'carter'].includes(S.character) ? 8 : 3} coal.</p>`],
     new: t => {
       const T = E.TYPES[t];
-      return [T.plural, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span class="right">${i ? costText(E.upgradeCost(S, t, i)) : costText(E.buildCost(S, t))}<br>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}${T.roll ? `<div class="led"><span>Built outside a city</span><span class="right">Roll ${rollText(t)}<br>${usd(E.rollCost(S, t))} a try, plus the building</span></div>` : ''}</div>
+      return [T.plural, `<div class="card">${T.out.map((o, i) => `<div class="led"><span>${dots(i + 1)}Level ${i + 1}</span><span class="right">${i ? costText(E.upgradeCost(S, t, i)) : costText(E.buildCost(S, t))}<br>makes ${o}, stores ${T.store[i]}</span></div>`).join('')}<div class="led"><span>Running cost</span><span>${costText({ cash: E.runCash(S, t), coal: T.run.coal })}</span></div>${T.uses ? `<div class="led"><span>Uses</span><span>1 ${low(T.uses)} per ${low(T.makes)}</span></div>` : ''}${T.roll ? `<div class="led"><span>Built outside a city</span><span class="right">Roll ${rollText(t)}<br>${usd(E.rollCost(S, t))} a try, plus the building</span></div>` : '<div class="led"><span>Built inside a city</span><span>No roll, never in Canada</span></div>'}</div>
         <div class="card">${row('Already own one?', 'Add it without paying', btn(`addfree:${t}`, 'Add free'))}</div>`];
     },
     group: i => {
       const g = S.groups[i]; if (!g) return null;
       const T = E.TYPES[g.type];
       return [`${T.plural}, level ${g.level}`, `<p>These corrections are free.</p><div class="card">${row('How many you own', cap(tags(g)) || '', step(`gcount:${i}`, g.count, 0, 99, T.plural.toLowerCase()))}</div>
-        <div class="card">${row('In Canada', 'Federal acts do not apply', btn(`move:${i}:canada`, g.canada ? 'Move one out' : 'Move one in'))}${row('In a state color you own', 'Costs $1k less with Political Power', btn(`move:${i}:power`, g.power ? 'Move one out' : 'Move one in'))}
+        <div class="card">${T.roll ? row('In Canada', 'Federal acts do not apply', btn(`move:${i}:canada`, g.canada ? 'Move one out' : 'Move one in')) : ''}${row('In a state color you own', 'Costs $1k less with Political Power', btn(`move:${i}:power`, g.power ? 'Move one out' : 'Move one in'))}
         ${g.level < 3 ? row('Raise one level', '', btn(`move:${i}:up`, 'Raise one')) : ''}${g.level > 1 ? row('Lower one level', '', btn(`move:${i}:down`, 'Lower one')) : ''}</div>`];
     },
     tracks: () => ['Railroad tracks', `<p>This correction is free. Use it for bandits, storms and deals.</p><div class="card">${row('You own', `Limit ${E.trackCap(S)}`, step('tracks', S.tracks, 0, E.trackCap(S), 'tracks'))}</div>`],
@@ -256,7 +265,15 @@
       <div class="card"><div class="led t"><span>Coal used</span><span>${f.coalUse}</span></div>${E.RES.filter(r => f.made[r]).map(r => `<div class="led"><span>${E.RES_NAME[r]} made</span><span>${f.made[r]}</span></div>`).join('')}</div>`],
     events: () => {
       const list = fn => `<div class="card">${Object.keys(E.EVENTS).filter(k => fn(E.EVENTS[k])).map(k => `<button type="button" class="pick" data-a="play:${k}" data-find="${`${E.EVENTS[k].name} ${E.EVENTS[k].text}`.toLowerCase()}"><strong>${E.EVENTS[k].name}</strong><small>${k === 'kern' ? `${E.EVENTS[k].text} You owe ${usd(E.kernFine(S))}.` : E.EVENTS[k].text}</small></button>`).join('')}</div>`;
-      return ['Play an event card', `<input type="search" id="find" placeholder="Search cards" aria-label="Search event cards" autocomplete="off" enterkeyhint="search"><div class="found"><h3>Lasts several rounds</h3>${list(d => d.rounds)}</div><div class="found"><h3>Happens once</h3>${list(d => !d.rounds)}</div><p class="empty" id="nofind" role="status" hidden>No card matches. Try another word.</p><p class="sub">For cards that remove track, buildings or goods, use Edit on what you lost.</p>`];
+      return ['Play an event card', `<input type="search" id="find" placeholder="Search cards" aria-label="Search event cards" autocomplete="off" enterkeyhint="search"><div class="found"><h3>Lasts several rounds</h3>${list(d => d.rounds)}</div><div class="found"><h3>Happens once</h3>${list(d => !d.rounds)}</div><p class="empty" id="nofind" role="status" hidden>No card matches. Try another word.</p><p class="sub">For cards that remove track, buildings or goods, use Edit on what you lost. If a broken line strands buildings or cities, set that up under Cut-off railroads on the Turn tab.</p>`];
+    },
+    cut: () => {
+      const n = draft.major + draft.minor + Object.values(draft.take).reduce((a, b) => a + b, 0);
+      const free = S.groups.map((g, i) => [g, i]).filter(([g]) => !g.cut);
+      return ['Railroad cut off', `<p>Cut-off buildings can still run, but their goods stay beside them until you reconnect. You can't trade with cut-off cities.</p>
+        <h3>How long?</h3><div class="pair" role="group" aria-label="How long">${[[3, '3 rounds'], [0, 'Until I reconnect it']].map(([v, t]) => `<button type="button" class="btn ${(draft.rounds || 0) === v ? 'on' : ''}" aria-pressed="${(draft.rounds || 0) === v}" data-a="cutlong:${v}">${t}</button>`).join('')}</div>
+        <h3>What can't you reach?</h3><div class="card">${['major', 'minor'].map(k => row(`${cap(k)} cities`, `${E.reachable(S, k)} connected`, step(`cutcity:${k}`, draft[k], 0, E.reachable(S, k), `${k} cities cut off`))).join('')}${free.map(([g, i]) => row(`${E.TYPES[g.type].plural} ${dots(g.level)}`, `${g.count} connected${tags(g) ? `, ${tags(g)}` : ''}`, step(`cuttake:${i}`, draft.take[i] || 0, 0, g.count, `${E.TYPES[g.type].plural.toLowerCase()} cut off`))).join('')}</div>
+        ${btn('cutdone', n ? 'Cut off' : 'Choose something above', 'go wide', !n)}`];
     },
     choose: id => [E.EVENTS[id].name, `<p>${E.EVENTS[id].pick === 'company' ? 'Which company?' : 'Which industry?'}</p><div class="card">${(E.EVENTS[id].pick === 'company' ? E.COMPANIES : E.TYPE_KEYS).map(p => `<button type="button" class="pick" data-a="play:${id}:${p}"><strong>${cap(pickName(p))}</strong></button>`).join('')}</div>`],
     menu: () => ['Game', `${S.log.length ? `<h3>Past turns</h3><div class="card">${S.log.map(l => `<div class="led"><span>Turn ${l.turn}</span><span><span class="${l.profit < 0 ? 'loss' : 'gain'}">${signed(l.profit)}</span>, ended with ${usd(l.cash)}</span></div>`).join('')}</div>` : '<p>Finished turns will be listed here.</p>'}
@@ -311,7 +328,7 @@
 
   // ---- Actions -----------------------------------------------------------
   const int = n => { const v = Math.round(Number(n)); return Number.isFinite(v) ? v : 0; };
-  const gkey = i => { const g = S.groups[i]; return { type: g.type, level: g.level, canada: g.canada, power: g.power }; };
+  const gkey = i => { const g = S.groups[i]; return { type: g.type, level: g.level, canada: g.canada, power: g.power, cut: g.cut }; };
   function dropLast(fn) { change(s => { const i = s.plan.builds.findLastIndex(fn); if (i >= 0) s.plan.builds.splice(i, 1); }); }
   function setInvest(ref, fn) {
     change(s => {
@@ -370,7 +387,19 @@
     res(r, n) { change(s => { s.res[r] = Math.max(0, s.res[r] + +n); }); },
     mono(r) { change(s => { s.monopoly[r] = !s.monopoly[r]; }); },
     power() { change(s => { s.power = !s.power; }); },
+    newcut(rounds) { draft = { rounds: +rounds || null, major: 0, minor: 0, take: {} }; open('cut'); },
+    cutlong(n) { draft.rounds = +n || null; render(); },
+    cutcity(k, n) { draft[k] += +n; render(); },
+    cuttake(i, n) { draft.take[i] = (draft.take[i] || 0) + +n; render(); },
+    cutdone() {
+      const d = draft;
+      change(s => { E.cutOff(s, { ...d, take: Object.keys(d.take).map(i => [s.groups[i], d.take[i]]) }); });
+      close(); tab = 'turn'; render(); toast('Line cut off.', btn('undo', 'Undo'));
+    },
+    cutrounds(id, n) { change(s => { s.cuts.find(c => c.id === +id).rounds += +n; }); },
+    reconnect(id) { change(s => { E.reconnect(s, +id); }); toast('Line reconnected. Stuck goods are yours again.', btn('undo', 'Undo')); },
     play(id, pick) {
+      if (id === 'derailing') return A.newcut(3);
       if (E.EVENTS[id].pick && !pick) return open('choose', id);
       change(s => { E.playEvent(s, id, pick); });
       close(); toast(`${E.EVENTS[id].name} applied.`, btn('undo', 'Undo'));

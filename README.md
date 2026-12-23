@@ -25,6 +25,8 @@ Static files with no build step. Host the folder anywhere (GitHub Pages works) a
 - Selling "All" keeps the materials planned buildings need. Anything still missing is bought at the market price, which is the sell price before any bonus.
 - Connected cities cap trade each turn. Major: buys 10 and sells 5 each of steel and refined oil. Minor: buys 3 (8 for Weyerhaeuser and Carter) and sells 3 each of wood and coal.
 - Lumberyards, coal mines, iron mines and oil fields always go outside a city. They cost every roll plus the building. The Pure Food and Drug Act does not change rolls in Canada.
+- Factories, refineries and banks go inside a city, need no roll and cannot be in Canada.
+- A cut-off railroad strands the cities and buildings you choose, for 3 rounds or until reconnected. Stranded buildings can run and fill their own storage; factories get no ore. The goods come back when the line reconnects.
 - Connected cities start at 0, so nothing can be sold or bought until they are entered.
 - "Profit each turn" compares a regular turn before and after the planned purchases, ignoring goods on hand.
 - Card rounds count down when you end your own turn.

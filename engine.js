@@ -64,6 +64,7 @@
     lochner: { name: 'Lochner v. New York', rounds: 3, federal: true, out: 1, text: 'Every building makes 1 more.' },
     fairLabor: { name: 'Fair Labor Standards Act', rounds: 3, federal: true, out: -1, cost: all(1), text: 'Every building makes 1 less and costs $1k more to run.' },
     pureFood: { name: 'Pure Food and Drug Act', rounds: 3, federal: true, cost: { field: 1 }, text: 'Oil fields cost $1k more to run. Building rolls cost $1k more and only a 1 succeeds.' },
+    derailing: { name: 'Derailing', rounds: 3, text: 'One of your railroad lines is blocked. Choose what it cuts off.' },
     interstate: { name: 'Interstate Commerce Act', rounds: 3, text: 'Pay $1k for each shipment between states. Count them under Sell.' },
     // One-time cards
     marketCrash: { name: 'Stock market crash', text: 'All shares fall 5 steps.' },
@@ -83,12 +84,12 @@
   function newGame(character, ohio) {
     const c = CHARACTERS[character], o = ohio ? 1 : 0;
     const s = {
-      v: 4, character, ohio: !!ohio, turn: 1, cash: c.cash,
+      v: 5, character, ohio: !!ohio, turn: 1, cash: c.cash,
       res: { wood: c.wood, coal: c.coal, iron: 0, steel: 0, crude: 0, oil: 0 },
       groups: [], tracks: c.tracks[o],
       banks: [], stocks: {}, prices: priceEnd(0), events: [],
       monopoly: { wood: false, coal: false, steel: false, oil: false }, power: false,
-      cities: { major: 0, minor: 0 },
+      cities: { major: 0, minor: 0 }, cuts: [],
       plan: emptyPlan(), sell: { wood: 0, coal: 0, steel: 'all', oil: 'all' }, log: [],
     };
     COMPANIES.forEach(k => { s.stocks[k] = { shares: 0, step: 0 }; });
@@ -100,14 +101,17 @@
     return { bonus: null, earlyCoal: 0, extra: { wood: 0, coal: 0, steel: 0, oil: 0 }, builds: [], trades: { AC: 0, DC: 0, Ford: 0 }, shipments: 0, powerSales: 0 };
   }
 
-  const sameGroup = (a, b) => a.type === b.type && a.level === b.level && !!a.canada === !!b.canada && !!a.power === !!b.power;
+  const sameGroup = (a, b) => a.type === b.type && a.level === b.level && !!a.canada === !!b.canada && !!a.power === !!b.power && (a.cut || 0) === (b.cut || 0);
   const findGroup = (s, k) => s.groups.find(g => sameGroup(g, k));
+  // Lumberyards, mines and oil fields need a die roll. Factories, refineries and banks go in a city, and never in Canada.
+  const needsRoll = type => !!TYPES[type].roll;
   function addBuildings(s, k, n) {
     if (n <= 0) return;
+    k = { ...k, canada: !!k.canada && needsRoll(k.type) };
     const g = findGroup(s, k);
     if (g) { g.count += n; g.run += n; }
-    else s.groups.push({ type: k.type, level: k.level, canada: !!k.canada, power: !!k.power, count: n, run: n });
-    s.groups.sort((a, b) => TYPE_KEYS.indexOf(a.type) - TYPE_KEYS.indexOf(b.type) || a.level - b.level || a.canada - b.canada || a.power - b.power);
+    else s.groups.push({ type: k.type, level: k.level, canada: k.canada, power: !!k.power, cut: k.cut || 0, count: n, run: n });
+    s.groups.sort((a, b) => TYPE_KEYS.indexOf(a.type) - TYPE_KEYS.indexOf(b.type) || a.level - b.level || a.canada - b.canada || a.power - b.power || a.cut - b.cut);
   }
   function removeBuilding(s, k) {
     const g = findGroup(s, k);
@@ -119,6 +123,32 @@
   /** Take one building out of a group and put it back with changed traits. */
   function moveBuilding(s, k, changes) {
     if (removeBuilding(s, k)) addBuildings(s, { ...k, ...changes }, 1);
+  }
+
+  // ---- Cut-off railroads: stranded buildings carry the cut's id, and the cut holds their goods
+  /** Cut off cities and buildings. take is a list of [group, count]; rounds null lasts until reconnected. */
+  function cutOff(s, { rounds, major, minor, take }) {
+    const id = 1 + Math.max(0, ...s.cuts.map(c => c.id));
+    s.cuts.push({ id, rounds, major, minor, goods: Object.fromEntries(RES.map(r => [r, 0])) });
+    take.forEach(([g, n]) => {
+      const k = { type: g.type, level: g.level, canada: g.canada, power: g.power };
+      for (let i = 0; i < n; i++) moveBuilding(s, k, { cut: id });
+    });
+  }
+  function reconnect(s, id) {
+    const c = s.cuts.find(x => x.id === id);
+    s.cuts = s.cuts.filter(x => x !== c);
+    RES.forEach(r => { s.res[r] += c.goods[r]; });
+    const back = s.groups.filter(g => g.cut === id);
+    s.groups = s.groups.filter(g => g.cut !== id);
+    back.forEach(g => addBuildings(s, { ...g, cut: 0 }, g.count));
+    s.plan.builds.forEach(b => { if (b.cut === id) b.cut = 0; });
+  }
+  /** What a cut can store of each resource. */
+  function cutStorage(s, id) {
+    const out = {};
+    s.groups.filter(g => g.cut === id).forEach(g => { const T = TYPES[g.type]; out[T.makes] = (out[T.makes] || 0) + T.store[g.level - 1] * g.count; });
+    return out;
   }
 
   const active = (s, id) => s.events.find(e => e.id === id);
@@ -170,11 +200,11 @@
     if (type === 'bank') return { cash: BANK.up[level - 1] - (s.character === 'morgan' ? 10 : 0) };
     return { ...TYPES[type].up[depressed(s)][level - 1] };
   };
-  // Lumberyards, mines and oil fields always go outside a city and need a die roll. Pure Food skips Canada.
+  // Pure Food skips Canada
   const rollCost = (s, type, canada) => TYPES[type].roll + (active(s, 'pureFood') && !canada ? 1 : 0);
   /** Highest die roll that succeeds. */
   const rollNeeded = (s, type, canada) => (active(s, 'pureFood') && !canada ? 1 : TYPES[type].roll === 1 ? 3 : 2);
-  const itemRolls = (s, b) => (b.kind === 'build' && TYPES[b.type].roll ? (b.tries || 1) * rollCost(s, b.type, b.canada) : 0);
+  const itemRolls = (s, b) => (b.kind === 'build' && needsRoll(b.type) ? (b.tries || 1) * rollCost(s, b.type, b.canada) : 0);
   /** Price of a planned item, without its dice rolls. */
   function itemCost(s, b) {
     if (b.gaveUp) return {};
@@ -186,8 +216,9 @@
   const bankReturn = n => Math.ceil(n * BANK.percent / 100);
   const bankPayout = b => bankReturn(b.deposit);
 
-  // What connected cities trade in one turn
-  const cityCount = (s, r) => (r === 'steel' || r === 'oil' ? s.cities.major : s.cities.minor);
+  // What the cities you can reach trade in one turn
+  const reachable = (s, k) => Math.max(0, s.cities[k] - sum(s.cuts, c => c[k]));
+  const cityCount = (s, r) => reachable(s, r === 'steel' || r === 'oil' ? 'major' : 'minor');
   const minorBuys = s => (s.character === 'weyerhaeuser' || s.character === 'carter' ? 8 : 3);
   const sellLimit = (s, r) => cityCount(s, r) * (r === 'steel' || r === 'oil' ? 10 : minorBuys(s));
   const buyLimit = (s, r) => cityCount(s, r) * (r === 'steel' || r === 'oil' ? 5 : 3);
@@ -224,9 +255,19 @@
     // 2. Production: everything is paid before any output arrives
     let runCost = 0, coalUse = 0;
     const made = { wood: 0, coal: 0, iron: 0, steel: 0, crude: 0, oil: 0 }, used = { iron: 0, crude: 0 };
-    const capacity = { steel: 0, oil: 0 };
+    const capacity = { steel: 0, oil: 0 }, stuck = {};
+    s.cuts.forEach(c => { stuck[c.id] = { ...c.goods }; });
     for (const g of s.groups) {
       const T = TYPES[g.type];
+      if (g.cut) {
+        // Stranded: goods pile up beside the building, up to its storage
+        if (!g.run || T.uses) continue;
+        runCost += g.run * runCash(s, g.type, g);
+        const pile = stuck[g.cut], n = g.run * outputOf(s, g.type, g.level, g), fits = Math.min(n, Math.max(0, cutStorage(s, g.cut)[T.makes] - pile[T.makes]));
+        pile[T.makes] += fits;
+        if (fits < n) warnings.push({ step: 'produce', text: `Cut-off ${T.plural.toLowerCase()} have room for only ${fits} of ${n} ${RES_NAME[T.makes].toLowerCase()}. You can run fewer` });
+        continue;
+      }
       runCost += g.run * runCash(s, g.type, g);
       coalUse += g.run * (T.run.coal || 0);
       const n = g.run * outputOf(s, g.type, g.level, g);
@@ -293,10 +334,10 @@
 
     // Storage applies to goods kept beside buildings
     const cap = {};
-    for (const g of s.groups) { const T = TYPES[g.type]; cap[T.makes] = (cap[T.makes] || 0) + T.store[g.level - 1] * g.count; }
+    for (const g of s.groups) if (!g.cut) { const T = TYPES[g.type]; cap[T.makes] = (cap[T.makes] || 0) + T.store[g.level - 1] * g.count; }
     for (const b of p.builds) {
       if (b.kind === 'build' && !b.gaveUp) cap[TYPES[b.type].makes] = (cap[TYPES[b.type].makes] || 0) + TYPES[b.type].store[0];
-      if (b.kind === 'upgrade') { const T = TYPES[b.type]; cap[T.makes] += T.store[b.level] - T.store[b.level - 1]; }
+      if (b.kind === 'upgrade' && !b.cut) { const T = TYPES[b.type]; cap[T.makes] += T.store[b.level] - T.store[b.level - 1]; }
     }
     ['iron', 'steel', 'crude', 'oil'].forEach(r => {
       if (cap[r] && res[r] > cap[r]) warnings.push({ step: 'sell', text: `${res[r]} ${RES_NAME[r].toLowerCase()} left over, but you can store ${cap[r]}` });
@@ -305,7 +346,7 @@
     const bankGain = payout - deposits;
     const profit = dividends + bankGain + sales - shipping - runCost - coalCost;
     return { blocks, warnings, dividends, payout, deposits, bankGain, coalCost, runCost, coalUse, made, used, capacity,
-      need, auto, autoCost, extraCost, ownMaterials, rollTotal, spend, cashToSpend, have, kept, sold, soldValue, sales, powerBonus, shipping, invest, tradeNet, cap, units,
+      need, auto, autoCost, extraCost, ownMaterials, rollTotal, spend, cashToSpend, have, kept, sold, soldValue, sales, powerBonus, shipping, invest, tradeNet, cap, units, stuck,
       profit, cash, res };
   }
 
@@ -342,6 +383,8 @@
     if (f.blocks.length) throw new Error(f.blocks[0].text);
     applyPlan(s);
     s.cash = f.cash; s.res = f.res;
+    s.cuts.forEach(c => { c.goods = f.stuck[c.id]; if (c.rounds) c.rounds--; });
+    s.cuts.filter(c => c.rounds === 0).forEach(c => reconnect(s, c.id));
     s.events.forEach(e => { e.rounds--; });
     s.events = s.events.filter(e => e.rounds > 0);
     s.log.unshift({ turn: s.turn, profit: f.profit, cash: f.cash });
@@ -355,6 +398,7 @@
     let running = 0, coalUse = 0;
     const factories = [];
     for (const g of s.groups) {
+      if (g.cut) continue;
       const T = TYPES[g.type], out = outputOf(s, g.type, g.level, g), cost = runCash(s, g.type, g);
       if (T.uses) { for (let i = 0; i < g.run; i++) factories.push({ T, out, cost }); continue; }
       made[T.makes] += g.run * out;
@@ -415,10 +459,16 @@
   function normalize(s) {
     const p = s.plan, left = new Map();
     s.groups = s.groups.filter(g => g.count > 0);
-    s.groups.forEach(g => { g.run = clamp(g.run, 0, g.count); left.set(g, g.count); });
+    s.groups.forEach(g => { g.run = clamp(g.run, 0, g.cut && TYPES[g.type].uses ? 0 : g.count); left.set(g, g.count); });
     s.tracks = clamp(s.tracks, 0, trackCap(s));
     let room = trackCap(s) - s.tracks;
     ['major', 'minor'].forEach(k => { s.cities[k] = clamp(s.cities[k], 0, 20); });
+    // Cities and buildings can be removed while cut off; drop cuts with nothing left in them
+    ['major', 'minor'].forEach(k => {
+      let left = s.cities[k];
+      s.cuts.forEach(c => { c[k] = Math.min(c[k], left); left -= c[k]; });
+    });
+    s.cuts = s.cuts.filter(c => c.major || c.minor || s.groups.some(g => g.cut === c.id) || RES.some(r => c.goods[r]));
     p.builds = p.builds.filter(b => {
       if (b.kind === 'upgrade') { const g = findGroup(s, b), n = g ? left.get(g) : 0; if (n < 1 || b.level > 2) return false; left.set(g, n - 1); }
       if (b.kind === 'bankup' && (!s.banks[b.i] || s.banks[b.i].level > 2)) return false;
@@ -454,12 +504,23 @@
       ['major', 'minor'].forEach(k => { s.cities[k] = s.cities[k] || 0; });
       s.plan.builds.forEach(b => { delete b.outside; });
     }
+    if (s.v === 4) {
+      s.v = 5;
+      s.cuts = [];
+      const old = s.groups;
+      s.groups = [];
+      old.forEach(g => {
+        const canada = g.canada && needsRoll(g.type), same = findGroup(s, { ...g, canada });
+        if (same) { same.count += g.count; same.run += g.run; } else s.groups.push({ ...g, canada, cut: 0 });
+      });
+      s.plan.builds.forEach(b => { if (b.type && !needsRoll(b.type)) b.canada = false; });
+    }
     return s;
   }
 
   const api = { RES, SELLABLE, RES_NAME, TYPES, TYPE_KEYS, BANK, COMPANIES, SHARE_PRICE, DIVIDEND, CHARACTERS, EVENTS, MONOPOLY,
     clone, clamp, newGame, emptyPlan, sameGroup, findGroup, addBuildings, removeBuilding, moveBuilding, active, runCash, outputOf,
-    migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, rollNeeded, itemRolls, itemCost, minorBuys, sellLimit, buyLimit, compare, normalTurn, bankReturn, bankPayout, bankSlots,
+    needsRoll, cutOff, reconnect, cutStorage, reachable, migrate, PRICE_TRACK, movePrice, priceSet, sellPrice, buyPrice, buildCost, upgradeCost, rollCost, rollNeeded, itemRolls, itemCost, minorBuys, sellLimit, buyLimit, compare, normalTurn, bankReturn, bankPayout, bankSlots,
     maxStep, maxShares, trackCap, tradeCash, forecast, endTurn, playEvent, kernFine, normalize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

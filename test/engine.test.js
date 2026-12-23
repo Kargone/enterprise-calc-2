@@ -171,7 +171,7 @@ test('a game saved by version 1 carries over', () => {
   s.events = [{ id: 'generalRail', rounds: 1 }, { id: 'marketCrash', rounds: 2 }, { id: 'strike', pick: 'rail', rounds: 1 }, { id: 'national', rounds: 2 }];
   E.normalize(E.migrate(s));
   assert.equal(s.tracks, 6); assert.deepEqual(s.events.map(e => e.id), ['national']); assert.deepEqual(s.prices, { wood: 3, coal: 3, steel: 4, oil: 7 });
-  assert.equal(s.v, 4); assert.equal(s.plan.earlyCoal, 2); assert.equal(s.plan.extra.steel, 1); assert.equal(E.forecast(s).coalCost, 6);
+  assert.equal(s.v, 5); assert.equal(s.plan.earlyCoal, 2); assert.equal(s.plan.extra.steel, 1); assert.equal(E.forecast(s).coalCost, 6);
   assert.deepEqual(s.cities, { major: 0, minor: 0 });
 });
 
@@ -183,4 +183,38 @@ test('Kern fine counts mines, fields and factories outside Canada', () => {
 test('interstate shipments and power sales', () => {
   const s = blank(); s.res.steel = 5; s.power = true; s.plan.powerSales = 9; s.plan.shipments = 2; E.playEvent(s, 'interstate');
   const f = E.forecast(s); assert.equal(f.sales, 25); assert.equal(f.profit, 23);
+});
+
+test('factories are never in Canada', () => {
+  const s = blank(); E.addBuildings(s, { type: 'steel', level: 1, canada: true }, 1); assert.equal(s.groups[0].canada, false);
+  s.v = 4; delete s.cuts; s.groups = [{ type: 'steel', level: 1, canada: true, power: false, count: 1, run: 0 }, { type: 'steel', level: 1, canada: false, power: false, count: 2, run: 2 }];
+  E.normalize(E.migrate(s)); assert.deepEqual(s.groups.map(g => [g.canada, g.count, g.run]), [[false, 3, 2]]);
+});
+
+test('cut-off buildings run into their own storage, then goods return after 3 rounds', () => {
+  let s = E.newGame('carnegie', false); s.cash = 100; s.cities = { major: 2, minor: 1 };
+  E.cutOff(s, { rounds: 3, major: 1, minor: 0, take: [[s.groups[0], 1]] }); E.normalize(s);
+  assert.equal(E.sellLimit(s, 'steel'), 10); assert.equal(s.groups.length, 3);
+  let f = E.forecast(s);
+  assert.equal(f.made.iron, 2); assert.equal(f.made.steel, 2); assert.equal(f.stuck[1].iron, 2); assert.equal(f.runCost, 4);
+  s = E.endTurn(s); s = E.endTurn(s); assert.equal(s.cuts[0].goods.iron, 4); assert.equal(s.cuts[0].rounds, 1);
+  assert.ok(E.forecast(s).warnings.some(w => /room for only 0 of 2/.test(w.text)));
+  s = E.endTurn(s);
+  assert.equal(s.cuts.length, 0); assert.equal(s.res.iron, 4); assert.equal(E.sellLimit(s, 'steel'), 20);
+  assert.deepEqual(s.groups.map(g => [g.type, g.count, g.run]), [['iron', 2, 2], ['steel', 1, 1]]);
+});
+
+test('a cut-off factory cannot run; an open-ended cut waits for reconnect', () => {
+  let s = E.newGame('carnegie', false); s.cities = { major: 1, minor: 0 };
+  E.cutOff(s, { rounds: null, major: 0, minor: 0, take: [[s.groups[1], 1]] }); E.normalize(s);
+  const f = E.forecast(s); assert.equal(f.made.steel, 0); assert.equal(f.runCost, 2); assert.equal(f.coalUse, 0);
+  s = E.endTurn(s); assert.equal(s.cuts[0].rounds, null);
+  E.reconnect(s, s.cuts[0].id); assert.equal(s.cuts.length, 0); assert.equal(E.forecast(s).made.steel, 4);
+});
+
+test('upgrading a cut-off building keeps it cut off', () => {
+  let s = blank(); E.addBuildings(s, { type: 'coal', level: 1 }, 1);
+  E.cutOff(s, { rounds: null, major: 0, minor: 0, take: [[s.groups[0], 1]] });
+  s.plan.builds.push({ kind: 'upgrade', type: 'coal', level: 1, cut: 1 }); E.normalize(s);
+  s = E.endTurn(s); assert.deepEqual([s.groups[0].level, s.groups[0].cut], [2, 1]);
 });
