@@ -8,6 +8,8 @@ test('character setups, full and Ohio', () => {
   const r = E.newGame('rockefeller', false);
   assert.equal(r.cash, 15); assert.equal(r.res.coal, 3); assert.equal(r.tracks, 6);
   assert.deepEqual(r.groups.map(g => [g.type, g.count]), [['field', 2], ['refinery', 1]]);
+  const c = E.newGame('carnegie', false);
+  assert.equal(c.res.wood, 3); assert.equal(c.res.coal, 3);
   const m = E.newGame('morgan', true);
   assert.equal(m.banks.length, 1); assert.equal(E.trackCap(m), 10);
   assert.equal(E.trackCap(E.newGame('vanderbilt', false)), 24);
@@ -192,7 +194,7 @@ test('factories are never in Canada', () => {
 });
 
 test('cut-off buildings run into their own storage, then goods return after 3 rounds', () => {
-  let s = E.newGame('carnegie', false); s.cash = 100; s.cities = { major: 2, minor: 1 };
+  let s = E.newGame('carnegie', false); s.cash = 100; s.res.wood = 7; s.res.coal = 7; s.cities = { major: 2, minor: 1 };
   E.cutOff(s, { rounds: 3, major: 1, minor: 0, take: [[s.groups[0], 1]] }); E.normalize(s);
   assert.equal(E.sellLimit(s, 'steel'), 10); assert.equal(s.groups.length, 3);
   let f = E.forecast(s);

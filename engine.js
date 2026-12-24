@@ -43,7 +43,7 @@
     morgan: { name: 'J.P. Morgan', perk: 'Bank upgrades cost $10k less.', cash: 75, wood: 3, coal: 3, tracks: [6, 4], cap: [20, 10], banks: [2, 1] },
     vanderbilt: { name: 'Cornelius Vanderbilt', perk: 'Railroads cannot be destroyed, even by a trade ban. Can build 24 tracks.', cash: 30, wood: 5, coal: 5, tracks: [15, 7], cap: [24, 12] },
     rockefeller: { name: 'John D. Rockefeller', perk: 'Refined oil sells for $2k more.', cash: 15, wood: 3, coal: 3, tracks: [6, 4], cap: [20, 10], bonus: { oil: 2 }, own: { field: [2, 1], refinery: [1, 1] } },
-    carnegie: { name: 'Andrew Carnegie', perk: 'Steel sells for $2k more.', cash: 15, wood: 7, coal: 7, tracks: [6, 4], cap: [20, 10], bonus: { steel: 2 }, own: { iron: [2, 1], steel: [1, 1] } },
+    carnegie: { name: 'Andrew Carnegie', perk: 'Steel sells for $2k more.', cash: 15, wood: 3, coal: 3, tracks: [6, 4], cap: [20, 10], bonus: { steel: 2 }, own: { iron: [2, 1], steel: [1, 1] } },
     weyerhaeuser: { name: 'Frederick Weyerhaeuser', perk: 'Wood sells for $1k more. Minor cities buy up to 8 from you.', cash: 30, wood: 5, coal: 7, tracks: [7, 4], cap: [20, 10], bonus: { wood: 1 }, own: { lumber: [4, 2] } },
     carter: { name: 'George L. Carter', perk: 'Coal sells for $1k more. Coal mines cost $1k less to run. Minor cities buy up to 8 from you.', cash: 30, wood: 7, coal: 5, tracks: [7, 4], cap: [20, 10], bonus: { coal: 1 }, own: { coal: [4, 2] } },
     none: { name: 'No character', perk: 'Start empty and enter what you have.', cash: 0, wood: 0, coal: 0, tracks: [0, 0], cap: [20, 10] },
