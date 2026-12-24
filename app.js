@@ -151,7 +151,7 @@
     const where = `<p id="where${i}">Is it in Canada?</p><div class="pair" role="group" aria-labelledby="where${i}">${[[0, 'No, in the US'], [1, 'Yes, in Canada']].map(([v, n]) => `<button type="button" class="btn ${!!b.canada === !!v ? 'on' : ''}" aria-pressed="${!!b.canada === !!v}" data-a="where:${i}:${v}">${n}</button>`).join('')}</div>`;
     const dice = `<div class="dice"><div class="faces" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(n => `<i class="${n <= need ? 'hit' : ''}">${n}</i>`).join('')}</div><p><strong>Roll ${rollText(b.type, b.canada)} to build.</strong> ${usd(each)} a try, about ${6 / need} tries on average.</p></div>
       ${row('Tries paid', signed(-E.itemRolls(S, b)), step(`tries:${i}`, tries, 1, 99, 'tries'))}${row('Gave up', 'Pay for the rolls only', toggle(`gaveup:${i}`, b.gaveUp, 'Gave up'))}`;
-    return `<div class="cart">${head}<div class="where">${where}</div>${dice}</div>`;
+    return `${head}<div class="where">${where}</div>${dice}`;
   }
   function comparison(f) {
     const c = E.compare(S, f), a = c.now, b = c.after;
@@ -166,7 +166,7 @@
     const p = S.plan;
     const autos = E.SELLABLE.filter(r => f.auto[r]).map(r => row(`${f.auto[r]} ${low(r)}`, 'Bought for you, to build with', `<span class="amt">${usd(f.auto[r] * E.buyPrice(S, r))}</span>`)).join('');
     const extras = E.SELLABLE.filter(r => p.extra[r]).map(r => `${p.extra[r]} ${low(r)}`).join(', ');
-    const cart = `<div class="card">${p.builds.map(cartItem).join('') || '<p class="empty">Nothing yet. Pick upgrades and buildings below.</p>'}${autos}${row('Extra resources', extras || 'To keep for later', btn('open:buy', extras ? 'Change' : 'Buy'))}</div>`;
+    const cart = `${p.builds.map((b, i) => `<div class="card">${cartItem(b, i)}</div>`).join('')}<div class="card">${p.builds.length ? '' : '<p class="empty">Nothing yet. Pick upgrades and buildings below.</p>'}${autos}${row('Extra resources', extras || 'To keep for later', btn('open:buy', extras ? 'Change' : 'Buy'))}</div>`;
 
     const goods = E.RES.filter(r => f.res[r] > 0).map(r => `${f.res[r]} ${low(r)}`).join(', ');
     const left = `<div class="card">${led('Cash after selling', f.cashToSpend, 'cash')}${f.need.cash ? led('Buildings and upgrades', -f.need.cash) : ''}${f.rollTotal ? led('Dice rolls', -f.rollTotal) : ''}${f.autoCost ? led('Missing materials', -f.autoCost) : ''}${f.extraCost ? led('Extra resources', -f.extraCost) : ''}${f.invest ? led('Bank deposits', -f.invest) : ''}${f.tradeNet ? led('Shares', f.tradeNet) : ''}${led('Cash left', f.cash, 'cash')}<div class="led"><span>Goods left</span><span class="right">${goods || 'None'}</span></div></div>`;

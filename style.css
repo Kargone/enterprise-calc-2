@@ -107,7 +107,6 @@ section > header span { color: var(--dim); text-align: right; }
 .planned { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--gain); font-weight: 700; }
 
 /* Buy */
-.cart + .cart, .row + .cart, .cart + .row { border-top: 1px solid var(--line); }
 .where { padding: 0 12px 12px; }
 .where p { margin-bottom: 6px; }
 .dice { padding: 0 12px 10px; }

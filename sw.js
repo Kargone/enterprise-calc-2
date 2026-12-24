@@ -1,5 +1,5 @@
 /* Answers from the saved copy, then refreshes it in the background. New versions show on the next open. */
-const CACHE = 'enterprise-calc-v6';
+const CACHE = 'enterprise-calc-v7';
 const FILES = ['./', 'index.html', 'style.css', 'engine.js', 'app.js', 'manifest.webmanifest', 'fonts/barlow-500.woff2', 'fonts/barlow-700.woff2', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
